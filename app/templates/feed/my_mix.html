@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block content %}
+{% set mode = request.form.get('mode', 'economic') %}
+{% set chosen = request.form.getlist('feed_ids') %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+    <h2>🥣 {{ _('خلطتي (عليقة القطيع)') }}</h2>
+    <a class="btn light" href="{{ url_for('feed.calculator') }}">← {{ _('رجوع لحاسبة العلف') }}</a>
+  </div>
+  <p style="font-size:12px; color:var(--muted);">{{ _('تقدير مبسّط، مو وصفة بيطرية — اعرض الخلطة على الطبيب قبل ما تعتمدها، وغيّر العلف بالتدريج.') }}</p>
+
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>{{ _('عدد الرؤوس') }}</label>
+    <input name="heads" type="number" min="1" step="1" required inputmode="numeric" value="{{ request.form.get('heads', '') }}">
+    <label>{{ _('متوسط وزن الرأس (كجم)') }}</label>
+    <input name="weight" type="number" min="1" step="0.1" required inputmode="decimal" value="{{ request.form.get('weight', '') }}">
+    <label>{{ _('الغرض') }}</label>
+    <select name="state">
+      {% for s in states %}<option value="{{ s }}" {{ 'selected' if request.form.get('state') == s }}>{{ _('نمو الصغار') if s == 'growth' else state_labels.get(s, s) }}</option>{% endfor %}
+    </select>
+    <p style="font-size:12px; color:var(--muted); margin:-6px 0 12px;">{{ _('شاك في الحمل؟ اختر «عادي» وافحص بالسونار.') }}</p>
+    <p id="mix-fattening-note" class="notice" style="display:none;">{{ _('التسمين: ارفع العلف المركّز بالتدريج على أسبوعين، واسأل الطبيب عن تحصين التسمم المعوي.') }}</p>
+
+    <label>{{ _('الطريقة') }}</label>
+    <select name="mode" id="mix-mode">
+      <option value="economic" {{ 'selected' if mode == 'economic' }}>{{ _('خلطة اقتصادية (النظام يختار الأرخص)') }}</option>
+      <option value="manual" {{ 'selected' if mode == 'manual' }}>{{ _('السعر مفتوح (أنا أحدد النسب)') }}</option>
+    </select>
+    <p class="mix-manual" style="font-size:12px; color:var(--muted); margin:-6px 0 12px;">{{ _('اكتب نسبة كل صنف من 100، أو اتركها كلها فاضية عشان تنقسم بالتساوي.') }}</p>
+
+    <h3 style="font-size:15px;">{{ _('علّم على الموجود عندك') }}</h3>
+    {% for f in feeds %}
+    <div style="padding:8px 0; border-bottom:1px solid var(--line);">
+      <label style="display:flex; align-items:center; gap:8px; margin:0;">
+        <input type="checkbox" name="feed_ids" value="{{ f.id }}" {{ 'checked' if f.id|string in chosen }} style="width:auto; margin:0;">
+        <span>{{ f.name }}</span>
+        {% if f.id in roughage_ids %}<span class="badge on">{{ _('خشن') }}</span>{% endif %}
+      </label>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+        {% if saved_prices[f.id] is none %}
+        <input name="price_{{ f.id }}" type="number" min="0" step="0.001" inputmode="decimal" placeholder="{{ _('سعر الكيلو (غير مسجّل)') }}" value="{{ request.form.get('price_' ~ f.id, '') }}" style="flex:1; min-width:140px; margin:0;">
+        {% else %}
+        <small style="color:var(--muted);">{{ _('سعر الكيلو') }}: {{ saved_prices[f.id]|round(3) }}</small>
+        {% endif %}
+        <input class="mix-manual" name="percent_{{ f.id }}" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="{{ _('نسبته من الخلطة') }}" value="{{ request.form.get('percent_' ~ f.id, '') }}" style="flex:1; min-width:120px; margin:0;">
+      </div>
+    </div>
+    {% else %}
+    <p style="color:var(--muted);">{{ _('ما فيه أصناف علف مسجّلة بعد.') }} <a href="{{ url_for('feed.items_list') }}">{{ _('مكوّنات العلف') }}</a></p>
+    {% endfor %}
+    <button class="btn" type="submit" style="margin-top:12px;">{{ _('احسب الخلطة') }}</button>
+  </form>
+</div>
+
+{% if reason %}
+<div class="card" id="mix-result"><div class="notice">⚠️ {{ reason }}</div></div>
+{% endif %}
+{% if skipped %}
+<div class="card"><div class="notice">{{ _('ما دخلت بالحساب لأن ما لها بروتين وطاقة مسجَّلة:') }} {{ skipped|join('، ') }}</div></div>
+{% endif %}
+
+{% if result %}
+<div class="card" id="mix-result">
+  <h3 style="font-size:15px;">{{ _('الخلطة في اليوم') }}</h3>
+  <div class="table-scroll">
+  <table class="compact-table">
+    <tr><th>{{ _('الصنف') }}</th><th>{{ _('النسبة') }}</th><th>{{ _('للرأس (كجم)') }}</th><th>{{ _('لكل الرؤوس (كجم)') }}</th><th>{{ _('التكلفة') }}</th></tr>
+    {% for r in result.rows %}
+    <tr><td>{{ r.feed.name }}</td><td>{{ r.percent }}%</td><td>{{ r.kg_per_head }}</td><td>{{ r.kg_total }}</td><td>{{ r.cost_total if r.cost_total is not none else '—' }}</td></tr>
+    {% endfor %}
+    <tr style="font-weight:700;"><td>{{ _('المجموع') }}</td><td>100%</td><td>{{ result.kg_per_head }}</td><td>{{ result.kg_total }}</td><td>{{ result.cost_total if result.cost_total is not none else '—' }}</td></tr>
+  </table>
+  </div>
+  {% if result.cost_per_head is not none %}
+  <p>{{ _('تكلفة الرأس في اليوم') }}: <b>{{ result.cost_per_head }}</b></p>
+  {% endif %}
+
+  {% if result.protein is not none %}
+  <p>{{ _('البروتين') }}: <b>{{ result.protein }}%</b> ({{ _('المطلوب') }} {{ requirement.target_protein_percent }}%) {{ '✅' if result.protein_ok else '⚠️ ' ~ _('ناقص') }}</p>
+  <p>{{ _('الطاقة') }}: <b>{{ result.energy }}</b> ({{ _('المطلوب') }} {{ requirement.target_energy_kcal_per_kg }}) {{ '✅' if result.energy_ok else '⚠️ ' ~ _('ناقص') }}</p>
+  {% else %}
+  <div class="notice">{{ _('ما أقدر أقيّم كفاية الخلطة — فيه صنف ما له بروتين أو طاقة مسجَّلة.') }}</div>
+  {% endif %}
+  {% if not result.roughage_ok %}
+  <div class="notice">⚠️ {{ _('العلف الخشن %(now)s من الخلطة وأقل شي %(min)s — خطر انتفاخ وحموضة.', now=result.roughage_percent ~ '%', min=min_roughage ~ '%') }}</div>
+  {% endif %}
+  {% if result.high_copper %}
+  <div class="notice">⚠️ {{ _('صنف فيه نحاس عالي (خطر على الغنم):') }} {{ result.high_copper|join('، ') }}</div>
+  {% endif %}
+  <p style="font-size:12px; color:var(--muted);">{{ _('الأوزان محسوبة على العلف الجاف؛ العلف الرطب (سيلاج أو برسيم أخضر) وزنه الفعلي أكبر بكثير.') }}</p>
+</div>
+{% endif %}
+
+<script>
+(function () {
+  var mode = document.getElementById('mix-mode');
+  function sync() {
+    document.querySelectorAll('.mix-manual').forEach(function (el) { el.style.display = mode.value === 'manual' ? '' : 'none'; });
+  }
+  mode.addEventListener('change', sync);
+  sync();
+  var state = document.querySelector('select[name=state]');
+  function syncNote() {
+    document.getElementById('mix-fattening-note').style.display = state.value === 'fattening' ? '' : 'none';
+  }
+  state.addEventListener('change', syncNote);
+  syncNote();
+  var result = document.getElementById('mix-result');
+  if (result) result.scrollIntoView();
+})();
+</script>
+{% endblock %}

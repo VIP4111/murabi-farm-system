@@ -1151,7 +1151,7 @@
       {% if current_user.has_permission('feed.view') %}
       {% set _feed_endpoints = ['feed.items_list', 'feed.items_new', 'feed.items_edit', 'feed.movements_list',
                                  'feed.movements_new', 'feed.barn_plans_list', 'feed.barn_plans_new',
-                                 'feed.calculator', 'feed.fcr_report', 'feed.optimizer', 'feed.barn_report',
+                                 'feed.calculator', 'feed.my_mix', 'feed.fcr_report', 'feed.optimizer', 'feed.barn_report',
                                  'feed.rations_list', 'feed.rations_new', 'feed.ration_detail', 'feed.purchase_new',
                                  'warehouses.warehouses_list', 'warehouses.warehouses_new', 'warehouses.item_breakdown',
                                  'warehouses.item_count', 'warehouses.inventory_counts_list'] %}
@@ -1161,6 +1161,7 @@
         <a class="drawer-link" href="{{ url_for('feed.items_list') }}"><span class="drawer-text"><b>{{ _('مكوّنات العلف') }}</b></span></a>
         <a class="drawer-link" href="{{ url_for('feed.movements_list') }}"><span class="drawer-text"><b>{{ _('حركة المخزون (شراء/صرف)') }}</b></span></a>
         <a class="drawer-link" href="{{ url_for('feed.barn_plans_list') }}"><span class="drawer-text"><b>{{ _('خطط تغذية الحظائر') }}</b></span></a>
+        <a class="drawer-link" href="{{ url_for('feed.my_mix') }}"><span class="drawer-text"><b>{{ _('خلطتي (عليقة القطيع)') }}</b></span></a>
         <a class="drawer-link" href="{{ url_for('feed.calculator') }}"><span class="drawer-text"><b>{{ _('حاسبة العلف') }}</b></span></a>
         <a class="drawer-link" href="{{ url_for('feed.fcr_report') }}"><span class="drawer-text"><b>{{ _('معدل التحويل الغذائي (FCR)') }}</b></span></a>
         <a class="drawer-link" href="{{ url_for('feed.optimizer') }}"><span class="drawer-text"><b>{{ _('موازِن العليقة التلقائي') }}</b></span></a>

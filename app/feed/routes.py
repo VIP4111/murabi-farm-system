@@ -1,3 +1,4 @@
+import math
 from datetime import date
 from flask import render_template, request, redirect, url_for, flash
 from flask_babel import gettext as _
@@ -412,6 +413,93 @@ def optimizer():
         states=svc.PHYSIOLOGICAL_TARGETS.keys(), state_labels=svc.STATE_LABELS_AR,
         requirement=requirement, result=result, selected_animal=selected_animal,
         current_daily_cost=current_daily_cost, daily_savings=daily_savings,
+    )
+
+
+# ---------- خلطتي: عليقة قطيع من الأصناف الموجودة (بند إضافي 215) ----------
+
+def _positive_number(raw: str | None, *, allow_zero: bool = False) -> float | None:
+    """رقم من الفورم: فاضي = None، وغير الصالح يرفع ValueError."""
+    if raw is None or not raw.strip():
+        return None
+    value = float(raw)
+    if not math.isfinite(value) or value < 0 or (value == 0 and not allow_zero):
+        raise ValueError(raw)
+    return value
+
+
+@feed_bp.route("/my-mix", methods=["GET", "POST"])
+@login_required
+@require_permission("feed.view")
+def my_mix():
+    feeds = Feed.query.filter_by(status="active").order_by(Feed.name).all()
+    states = list(svc.PHYSIOLOGICAL_TARGETS.keys())
+    result = None
+    reason = None
+    skipped = []
+    requirement = None
+
+    if request.method == "POST":
+        selected_ids = set(request.form.getlist("feed_ids"))
+        selected = [f for f in feeds if str(f.id) in selected_ids]
+        mode = "manual" if request.form.get("mode") == "manual" else "economic"
+        state = request.form.get("state") if request.form.get("state") in states else "maintenance"
+        try:
+            heads = int(request.form.get("heads", ""))
+            weight = _positive_number(request.form.get("weight"))
+            if heads < 1 or weight is None:
+                raise ValueError("heads/weight")
+            typed_prices = {f.id: _positive_number(request.form.get(f"price_{f.id}")) for f in selected}
+            percents = {f.id: _positive_number(request.form.get(f"percent_{f.id}"), allow_zero=True) for f in selected}
+        except ValueError:
+            reason = _("تأكد من الأرقام: عدد الرؤوس والوزن لازم أكبر من صفر، وما فيه رقم سالب.")
+        else:
+            if not selected:
+                reason = _("علّم على الأصناف الموجودة عندك أولاً.")
+            else:
+                prices = {}
+                saved = []
+                for f in selected:
+                    prices[f.id] = svc.price_per_kg(f)
+                    typed = typed_prices[f.id]
+                    if prices[f.id] is None and typed is not None:
+                        prices[f.id] = typed
+                        unit_kg = svc.kg_per_unit(f)
+                        # ما نكتب فوق سعر مسجَّل، ولا نحفظ لو ما نعرف وزن الوحدة
+                        if f.unit_price is None and unit_kg and current_user.has_permission("feed.manage"):
+                            f.unit_price = round(typed * unit_kg, 3)
+                            db.session.add(AuditLog(
+                                actor_user_id=current_user.id, action="feed.price_set",
+                                entity_type="Feed", entity_id=f.id, details=f"{f.name}: {f.unit_price}",
+                            ))
+                            saved.append(f.name)
+                if saved:
+                    db.session.commit()
+                    flash(_("تم حفظ سعر: %(names)s", names="، ".join(saved)), "success")
+
+                requirement = svc.daily_requirement(weight_kg=weight, state=state)
+                shares = None
+                if mode == "economic":
+                    solved = svc.economic_mix(requirement=requirement, feeds=selected, prices=prices)
+                    shares, reason, skipped = solved.get("shares"), solved.get("reason"), solved["skipped"]
+                elif all(v is None for v in percents.values()):
+                    shares = [(f, 1 / len(selected)) for f in selected]
+                else:
+                    total = sum(v or 0 for v in percents.values())
+                    if abs(total - 100) > 0.5:
+                        reason = _("مجموع النسب لازم يكون 100 — مجموعها الحين %(total)s.", total=f"{total:g}")
+                    else:
+                        shares = [(f, percents[f.id] / total) for f in selected if percents[f.id]]
+                if shares:
+                    result = svc.group_mix_result(requirement=requirement, shares=shares, prices=prices, heads=heads)
+
+    return render_template(
+        "feed/my_mix.html",
+        feeds=feeds, saved_prices={f.id: svc.price_per_kg(f) for f in feeds},
+        roughage_ids={f.id for f in feeds if svc.is_roughage(f)},
+        states=states, state_labels=svc.STATE_LABELS_AR,
+        requirement=requirement, result=result, reason=reason, skipped=skipped,
+        min_roughage=round(svc.MIX_MIN_ROUGHAGE * 100),
     )
 
 

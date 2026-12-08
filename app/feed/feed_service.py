@@ -19,6 +19,9 @@ PHYSIOLOGICAL_TARGETS = {
     # state: (multiplier على الكمية, %بروتين خام مستهدف, طاقة ممثلة مستهدفة كيلوكالوري/كجم)
     "maintenance": (1.00, 10.0, 2200),
     "growth": (1.15, 14.0, 2600),
+    # تسمين (بند إضافي 215) — أكل أكثر (حوالي 3.75% من الوزن) وطاقة أعلى من
+    # نمو الصغار. أرقام تقديرية عامة، يأكدها الطبيب.
+    "fattening": (1.50, 14.0, 2750),
     "late_pregnancy": (1.30, 13.0, 2500),
     "lactation": (1.60, 16.0, 2800),
     # فحل بموسم تقريع فعلي (بند إضافي 218) — بروتين +30% (إنتاج
@@ -40,6 +43,7 @@ PURPOSE_TO_STATE = {
 STATE_LABELS_AR = {
     "maintenance": _l("عادي (صيانة)"),
     "growth": _l("نمو"),
+    "fattening": _l("تسمين"),
     "late_pregnancy": _l("حمل متأخر"),
     "lactation": _l("رضاعة (الأم)"),
     "breeding_active": _l("فحل — موسم تقريع فعلي"),
@@ -449,6 +453,125 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
         "blend": blend,
         "total_daily_cost": round(total_cost, 2),
         "all_stock_ok": all(b["stock_ok"] for b in blend),
+    }
+
+
+# ---------- خلطتي: عليقة قطيع من الأصناف الموجودة (بند إضافي 215) ----------
+
+MIX_MIN_ROUGHAGE = 0.30  # أقل حصة للعلف الخشن — تمنع خلطة كلها حبوب (انتفاخ/حموضة)
+MIX_MAX_SINGLE = 0.60
+ROUGHAGE_CATEGORIES = {"دريس", "تبن", "سيلاج"}
+
+
+def is_roughage(feed: Feed) -> bool:
+    if feed.feed_class:
+        return feed.feed_class == "roughage"
+    return feed.category in ROUGHAGE_CATEGORIES
+
+
+def kg_per_unit(feed: Feed) -> float | None:
+    """كم كيلو بوحدة الصنف — لازم لتحويل سعر الوحدة (طن/كيس/ربطة) لسعر كيلو."""
+    unit = feed.unit or "كجم"
+    if unit == "كجم":
+        return 1.0
+    if unit == "طن":
+        return 1000.0
+    return feed.unit_weight_kg or None
+
+
+def price_per_kg(feed: Feed) -> float | None:
+    weight = kg_per_unit(feed)
+    if feed.unit_price is None or not weight:
+        return None
+    return feed.unit_price / weight
+
+
+def _has_nutrition(feed: Feed) -> bool:
+    return feed.protein_percent is not None and feed.energy_kcal_per_kg is not None
+
+
+def _solve_fractions(feeds: list, cost: list, *, protein_target=None, energy_target=None):
+    """برمجة خطية على *حصص* الخلطة (مجموعها 1) مع حد أدنى للعلف الخشن."""
+    from scipy.optimize import linprog
+
+    n = len(feeds)
+    A_ub = [[-1.0 if is_roughage(f) else 0.0 for f in feeds]]
+    b_ub = [-MIX_MIN_ROUGHAGE]
+    if protein_target is not None:
+        A_ub.append([-f.protein_percent for f in feeds])
+        b_ub.append(-protein_target)
+    if energy_target is not None:
+        A_ub.append([-f.energy_kcal_per_kg for f in feeds])
+        b_ub.append(-energy_target)
+    cap = max(MIX_MAX_SINGLE, 1.0 / n)
+    return linprog(c=cost, A_ub=A_ub, b_ub=b_ub, A_eq=[[1.0] * n], b_eq=[1.0],
+                   bounds=[(0, cap)] * n, method="highs")
+
+
+def economic_mix(*, requirement: dict, feeds: list, prices: dict) -> dict:
+    """أرخص حصص تحقق البروتين والطاقة والحد الأدنى للخشن من الأصناف المختارة فقط.
+    `prices` = {feed.id: سعر الكيلو}. ترجع {"shares": [(feed, حصة)]} أو {"reason": ...}."""
+    usable = [f for f in feeds if _has_nutrition(f)]
+    skipped = [f.name for f in feeds if not _has_nutrition(f)]
+    if not any(is_roughage(f) for f in usable):
+        return {"reason": _("علّم على صنف علف خشن واحد على الأقل (برسيم أو تبن) وعنده بروتين وطاقة مسجَّلة."), "skipped": skipped}
+    missing_price = [f.name for f in usable if prices.get(f.id) is None]
+    if missing_price:
+        return {"reason": _("الخلطة الاقتصادية تحتاج سعر كل صنف — اكتب سعر الكيلو لـ: %(names)s", names="، ".join(missing_price)), "skipped": skipped}
+
+    p_target = requirement["target_protein_percent"]
+    e_target = requirement["target_energy_kcal_per_kg"]
+    res = _solve_fractions(usable, [prices[f.id] for f in usable], protein_target=p_target, energy_target=e_target)
+    if res.success:
+        return {"shares": [(f, x) for f, x in zip(usable, res.x) if x > 0.0005], "skipped": skipped}
+
+    best_p = _solve_fractions(usable, [-f.protein_percent for f in usable])
+    best_e = _solve_fractions(usable, [-f.energy_kcal_per_kg for f in usable])
+    if best_p.success and -best_p.fun < p_target - 1e-6:
+        reason = _("البروتين ناقص: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s. أضف صنف أعلى بروتين مثل كسب فول الصويا.",
+                   best=f"{-best_p.fun:.1f}%", target=f"{p_target:g}%")
+    elif best_e.success and -best_e.fun < e_target - 1e-6:
+        reason = _("الطاقة ناقصة بأصنافك — أضف حبوب مثل الذرة أو الشعير.")
+    else:
+        reason = _("ما تقدر أصنافك تجمع البروتين والطاقة المطلوبين مع بعض — أضف صنف ثاني.")
+    return {"reason": reason, "skipped": skipped}
+
+
+def group_mix_result(*, requirement: dict, shares: list, prices: dict, heads: int) -> dict:
+    """من حصص الخلطة: كمية كل صنف للرأس وللقطيع باليوم، التكلفة، وهل تكفي الغرض."""
+    dmi = requirement["daily_dry_matter_kg"]
+    rows = []
+    for feed, share in shares:
+        per_head = share * dmi
+        price = prices.get(feed.id)
+        rows.append({
+            "feed": feed, "percent": round(share * 100, 1),
+            "kg_per_head": round(per_head, 3), "kg_total": round(per_head * heads, 2),
+            "cost_total": None if price is None else round(per_head * heads * price, 2),
+        })
+    rows.sort(key=lambda r: -r["percent"])
+
+    all_priced = all(prices.get(f.id) is not None for f, _share in shares)
+    cost_per_head = sum(share * dmi * prices[f.id] for f, share in shares) if all_priced else None
+
+    protein = energy = None
+    if all(_has_nutrition(f) for f, _share in shares):
+        protein = sum(share * f.protein_percent for f, share in shares)
+        energy = sum(share * f.energy_kcal_per_kg for f, share in shares)
+    roughage = sum(share for f, share in shares if is_roughage(f))
+
+    return {
+        "rows": rows, "heads": heads,
+        "kg_per_head": round(dmi, 3), "kg_total": round(dmi * heads, 2),
+        "cost_per_head": None if cost_per_head is None else round(cost_per_head, 2),
+        "cost_total": None if cost_per_head is None else round(cost_per_head * heads, 2),
+        "protein": None if protein is None else round(protein, 1),
+        "energy": None if energy is None else round(energy),
+        "protein_ok": None if protein is None else protein >= requirement["target_protein_percent"] - 0.05,
+        "energy_ok": None if energy is None else energy >= requirement["target_energy_kcal_per_kg"] - 0.5,
+        "roughage_percent": round(roughage * 100),
+        "roughage_ok": roughage >= MIX_MIN_ROUGHAGE - 0.001,
+        "high_copper": [f.name for f, _share in shares if f.contains_high_copper],
     }
 
 
