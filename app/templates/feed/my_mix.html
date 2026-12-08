@@ -27,7 +27,7 @@
       <option value="economic" {{ 'selected' if mode == 'economic' }}>{{ _('خلطة اقتصادية (النظام يختار الأرخص)') }}</option>
       <option value="manual" {{ 'selected' if mode == 'manual' }}>{{ _('السعر مفتوح (أنا أحدد النسب)') }}</option>
     </select>
-    <p class="mix-manual" style="font-size:12px; color:var(--muted); margin:-6px 0 12px;">{{ _('اكتب نسبة كل صنف من 100، أو اتركها كلها فاضية عشان تنقسم بالتساوي.') }}</p>
+    <p class="mix-manual" style="font-size:12px; color:var(--muted); margin:-6px 0 12px;">{{ _('اتركها كلها فاضية والنظام يحط لك النسب المناسبة، أو اكتب نسبك من 100 وهو يتأكد منها.') }}</p>
 
     <h3 style="font-size:15px;">{{ _('علّم على الموجود عندك') }}</h3>
     {% for f in feeds %}
@@ -60,9 +60,34 @@
 <div class="card"><div class="notice">{{ _('ما دخلت بالحساب لأن ما لها بروتين وطاقة مسجَّلة:') }} {{ skipped|join('، ') }}</div></div>
 {% endif %}
 
+{% if rejected %}
+<div class="card" id="mix-result">
+  <h3 style="font-size:15px;">❌ {{ _('خلطتك مرفوضة') }}</h3>
+  {% for problem in rejected.problems %}<div class="notice">⚠️ {{ problem }}</div>{% endfor %}
+  {% if rejected.rows %}
+  <h3 style="font-size:15px;">{{ _('التعديل المقترح') }}</h3>
+  <div class="table-scroll">
+  <table class="compact-table">
+    <tr><th>{{ _('الصنف') }}</th><th>{{ _('نسبتك') }}</th><th>{{ _('المقترحة') }}</th><th>{{ _('للرأس (كجم)') }}</th></tr>
+    {% for r in rejected.rows %}
+    <tr><td>{{ r.feed.name }}</td><td>{{ r.mine }}%</td><td><b>{{ r.percent }}%</b></td><td>{{ r.kg_per_head }}</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+  <button type="button" class="btn" id="mix-apply" style="margin-top:10px;">{{ _('طبّق التعديل') }}</button>
+  {% for r in rejected.rows %}<span class="mix-suggested" data-id="{{ r.feed.id }}" data-percent="{{ r.percent }}" hidden></span>{% endfor %}
+  {% else %}
+  <div class="notice">{{ rejected.reason }}</div>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if result %}
 <div class="card" id="mix-result">
   <h3 style="font-size:15px;">{{ _('الخلطة في اليوم') }}</h3>
+  {% if auto_filled %}<div class="notice">✅ {{ _('النظام حط لك النسب المناسبة.') }}</div>{% endif %}
+  <p style="font-size:16px;">{{ _('الرأس الواحد ياكل في اليوم') }}: <b>{{ result.kg_per_head }} {{ _('كجم') }}</b><br>
+    {{ _('كل الرؤوس') }} ({{ result.heads }}): <b>{{ result.kg_total }} {{ _('كجم') }}</b></p>
   <div class="table-scroll">
   <table class="compact-table">
     <tr><th>{{ _('الصنف') }}</th><th>{{ _('النسبة') }}</th><th>{{ _('للرأس (كجم)') }}</th><th>{{ _('لكل الرؤوس (كجم)') }}</th><th>{{ _('التكلفة') }}</th></tr>
@@ -76,15 +101,9 @@
   <p>{{ _('تكلفة الرأس في اليوم') }}: <b>{{ result.cost_per_head }}</b></p>
   {% endif %}
 
-  {% if result.protein is not none %}
-  <p>{{ _('البروتين') }}: <b>{{ result.protein }}%</b> ({{ _('المطلوب') }} {{ requirement.target_protein_percent }}%) {{ '✅' if result.protein_ok else '⚠️ ' ~ _('ناقص') }}</p>
-  <p>{{ _('الطاقة') }}: <b>{{ result.energy }}</b> ({{ _('المطلوب') }} {{ requirement.target_energy_kcal_per_kg }}) {{ '✅' if result.energy_ok else '⚠️ ' ~ _('ناقص') }}</p>
-  {% else %}
-  <div class="notice">{{ _('ما أقدر أقيّم كفاية الخلطة — فيه صنف ما له بروتين أو طاقة مسجَّلة.') }}</div>
-  {% endif %}
-  {% if not result.roughage_ok %}
-  <div class="notice">⚠️ {{ _('العلف الخشن %(now)s من الخلطة وأقل شي %(min)s — خطر انتفاخ وحموضة.', now=result.roughage_percent ~ '%', min=min_roughage ~ '%') }}</div>
-  {% endif %}
+  <p>{{ _('البروتين') }}: <b>{{ result.protein }}%</b> ({{ _('المطلوب') }} {{ requirement.target_protein_percent }}%) ✅</p>
+  <p>{{ _('الطاقة') }}: <b>{{ result.energy }}</b> ({{ _('المطلوب') }} {{ requirement.target_energy_kcal_per_kg }}) ✅</p>
+  <p>{{ _('العلف الخشن') }}: <b>{{ result.roughage_percent }}%</b> ✅</p>
   {% if result.high_copper %}
   <div class="notice">⚠️ {{ _('صنف فيه نحاس عالي (خطر على الغنم):') }} {{ result.high_copper|join('، ') }}</div>
   {% endif %}
@@ -106,6 +125,14 @@
   }
   state.addEventListener('change', syncNote);
   syncNote();
+  var apply = document.getElementById('mix-apply');
+  if (apply) apply.addEventListener('click', function () {
+    document.querySelectorAll('.mix-suggested').forEach(function (s) {
+      var input = document.querySelector('[name="percent_' + s.dataset.id + '"]');
+      if (input) input.value = s.dataset.percent;
+    });
+    mode.form.requestSubmit();
+  });
   var result = document.getElementById('mix-result');
   if (result) result.scrollIntoView();
 })();

@@ -5,9 +5,9 @@ from factories import make_feed
 
 
 def test_optimizer_meets_protein_and_energy_targets(app):
-    make_feed(name="برسيم", unit_price=1.5, protein_percent=18, energy_kcal_per_kg=2400, available_qty=100)
+    make_feed(name="برسيم", feed_class="roughage", unit_price=1.5, protein_percent=18, energy_kcal_per_kg=2400, available_qty=100)
     make_feed(name="شعير", unit_price=1.0, protein_percent=11, energy_kcal_per_kg=3000, available_qty=100)
-    make_feed(name="تبن", unit_price=0.5, protein_percent=4, energy_kcal_per_kg=1800, available_qty=100)
+    make_feed(name="تبن", feed_class="roughage", unit_price=0.5, protein_percent=4, energy_kcal_per_kg=1800, available_qty=100)
 
     from app.models import Feed
     feeds = Feed.query.all()
@@ -27,7 +27,7 @@ def test_optimizer_meets_protein_and_energy_targets(app):
 
 def test_optimizer_picks_cheapest_feasible_blend(app):
     # مكوّن واحد يغطي الاحتياج بالكامل وأرخص من غيره -> يجب يهيمن (لحد سقف max_fraction)
-    make_feed(name="رخيص عالي بروتين", unit_price=0.5, protein_percent=20, energy_kcal_per_kg=3000, available_qty=100)
+    make_feed(name="رخيص عالي بروتين", feed_class="roughage", unit_price=0.5, protein_percent=20, energy_kcal_per_kg=3000, available_qty=100)
     make_feed(name="غالي", unit_price=5.0, protein_percent=20, energy_kcal_per_kg=3000, available_qty=100)
 
     from app.models import Feed
@@ -61,7 +61,7 @@ def test_optimizer_no_usable_feeds_returns_infeasible(app):
 
 
 def test_optimizer_flags_insufficient_stock(app):
-    make_feed(name="نادر", unit_price=1.0, protein_percent=20, energy_kcal_per_kg=3000, available_qty=0.01)
+    make_feed(name="نادر", feed_class="roughage", unit_price=1.0, protein_percent=20, energy_kcal_per_kg=3000, available_qty=0.01)
     from app.models import Feed
     feeds = Feed.query.all()
     requirement = daily_requirement(weight_kg=40, state="maintenance")

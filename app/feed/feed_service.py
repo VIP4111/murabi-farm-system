@@ -32,7 +32,7 @@ PHYSIOLOGICAL_TARGETS = {
 
 PURPOSE_TO_STATE = {
     "نمو": "growth",
-    "تسمين": "growth",
+    "تسمين": "fattening",
     "نفاس": "lactation",
     "حمل_متأخر": "late_pregnancy",
     "صيانة": "maintenance",
@@ -122,7 +122,8 @@ def infer_physiological_state(animal, *, today: date | None = None) -> str:
     if wf.route == "female_breeding" and wf.current_stage in (7, 8):
         return "lactation"
     if wf.route in ("fattening", "newborn") and wf.current_stage in (8, 9):
-        return "growth"
+        # بند إضافي 216 — مسار التسمين ياخذ أرقام التسمين، والمواليد "نمو"
+        return "fattening" if wf.route == "fattening" else "growth"
     return "maintenance"
 
 
@@ -398,7 +399,10 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
     if not usable_feeds:
         return {"feasible": False, "reason": _("ما فيه مكوّنات علف عندها بروتين وطاقة وسعر وحدة مسجَّلة بالكامل — أكمل بيانات مكوّنات العلف أولاً.")}
 
-    import numpy as np
+    # بند إضافي 216 — نفس أمان "خلطتي": ما نقترح خلطة كلها حبوب
+    if not any(is_roughage(f) for f in usable_feeds):
+        return {"feasible": False, "reason": _("ما فيه علف خشن (برسيم أو تبن) ببيانات كاملة وسعر — أضفه أو أكمل بياناته، الخلطة ما تصير بدونه.")}
+
     from scipy.optimize import linprog
 
     dmi = requirement["daily_dry_matter_kg"]
@@ -412,8 +416,9 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
     A_ub = [
         [-(f.protein_percent / 100.0) for f in usable_feeds],
         [-(f.energy_kcal_per_kg) for f in usable_feeds],
+        [-1.0 if is_roughage(f) else 0.0 for f in usable_feeds],
     ]
-    b_ub = [-(target_protein / 100.0) * dmi, -target_energy * dmi]
+    b_ub = [-(target_protein / 100.0) * dmi, -target_energy * dmi, -MIX_MIN_ROUGHAGE * dmi]
     # سقف واقعي لكل مكوّن، لكن **بدون ما يخلي المسألة مستحيلة رياضياً** —
     # لو عدد المكوّنات المتاحة قليل، سقف صارم (60%) يمنع قيد "المجموع =
     # الاحتياج اليومي" من التحقق أصلاً (مثال: مكوّن وحيد بسقف 60% ما
@@ -459,6 +464,13 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
 # ---------- خلطتي: عليقة قطيع من الأصناف الموجودة (بند إضافي 215) ----------
 
 MIX_MIN_ROUGHAGE = 0.30  # أقل حصة للعلف الخشن — تمنع خلطة كلها حبوب (انتفاخ/حموضة)
+# أقل خشن حسب الغرض (بند إضافي 216) — الخشن هو اللي "يشبّع"، وكل ما قلّ
+# احتياج الرأس قلّ المسموح من الحبوب. أرقام تقديرية يأكدها الطبيب.
+MIX_MIN_ROUGHAGE_BY_STATE = {
+    "maintenance": 0.60, "late_pregnancy": 0.40, "lactation": 0.40,
+    "breeding_active": 0.40, "growth": 0.30, "fattening": 0.30,
+}
+MIX_MAX_PROTEIN = 20.0  # فوقه زيادة بروتين (مثلاً كسب صويا كثير)
 MIX_MAX_SINGLE = 0.60
 ROUGHAGE_CATEGORIES = {"دريس", "تبن", "سيلاج"}
 
@@ -490,16 +502,23 @@ def _has_nutrition(feed: Feed) -> bool:
     return feed.protein_percent is not None and feed.energy_kcal_per_kg is not None
 
 
-def _solve_fractions(feeds: list, cost: list, *, protein_target=None, energy_target=None):
+def min_roughage_for(state: str) -> float:
+    return MIX_MIN_ROUGHAGE_BY_STATE.get(state, MIX_MIN_ROUGHAGE)
+
+
+def _solve_fractions(feeds: list, cost: list, *, min_roughage: float,
+                     protein_target=None, energy_target=None):
     """برمجة خطية على *حصص* الخلطة (مجموعها 1) مع حد أدنى للعلف الخشن."""
     from scipy.optimize import linprog
 
     n = len(feeds)
     A_ub = [[-1.0 if is_roughage(f) else 0.0 for f in feeds]]
-    b_ub = [-MIX_MIN_ROUGHAGE]
+    b_ub = [-min_roughage]
     if protein_target is not None:
         A_ub.append([-f.protein_percent for f in feeds])
         b_ub.append(-protein_target)
+        A_ub.append([f.protein_percent for f in feeds])
+        b_ub.append(MIX_MAX_PROTEIN)
     if energy_target is not None:
         A_ub.append([-f.energy_kcal_per_kg for f in feeds])
         b_ub.append(-energy_target)
@@ -508,33 +527,113 @@ def _solve_fractions(feeds: list, cost: list, *, protein_target=None, energy_tar
                    bounds=[(0, cap)] * n, method="highs")
 
 
+def _why_infeasible(requirement: dict, usable: list) -> str:
+    min_rough = min_roughage_for(requirement["state"])
+    p_target = requirement["target_protein_percent"]
+    e_target = requirement["target_energy_kcal_per_kg"]
+    best_p = _solve_fractions(usable, [-f.protein_percent for f in usable], min_roughage=min_rough)
+    best_e = _solve_fractions(usable, [-f.energy_kcal_per_kg for f in usable], min_roughage=min_rough)
+    if best_p.success and -best_p.fun < p_target - 1e-6:
+        return _("البروتين ناقص: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s. أضف صنف أعلى بروتين مثل كسب فول الصويا.",
+                 best=f"{-best_p.fun:.1f}%", target=f"{p_target:g}%")
+    if best_e.success and -best_e.fun < e_target - 1e-6:
+        return _("الطاقة ناقصة بأصنافك — أضف حبوب مثل الذرة أو الشعير.")
+    return _("ما تقدر أصنافك تجمع البروتين والطاقة المطلوبين مع بعض — أضف صنف ثاني.")
+
+
+def _no_roughage_reason() -> str:
+    return _("علّم على صنف علف خشن واحد على الأقل (برسيم أو تبن) وعنده بروتين وطاقة مسجَّلة.")
+
+
 def economic_mix(*, requirement: dict, feeds: list, prices: dict) -> dict:
     """أرخص حصص تحقق البروتين والطاقة والحد الأدنى للخشن من الأصناف المختارة فقط.
     `prices` = {feed.id: سعر الكيلو}. ترجع {"shares": [(feed, حصة)]} أو {"reason": ...}."""
     usable = [f for f in feeds if _has_nutrition(f)]
     skipped = [f.name for f in feeds if not _has_nutrition(f)]
     if not any(is_roughage(f) for f in usable):
-        return {"reason": _("علّم على صنف علف خشن واحد على الأقل (برسيم أو تبن) وعنده بروتين وطاقة مسجَّلة."), "skipped": skipped}
+        return {"reason": _no_roughage_reason(), "skipped": skipped}
     missing_price = [f.name for f in usable if prices.get(f.id) is None]
     if missing_price:
         return {"reason": _("الخلطة الاقتصادية تحتاج سعر كل صنف — اكتب سعر الكيلو لـ: %(names)s", names="، ".join(missing_price)), "skipped": skipped}
 
-    p_target = requirement["target_protein_percent"]
-    e_target = requirement["target_energy_kcal_per_kg"]
-    res = _solve_fractions(usable, [prices[f.id] for f in usable], protein_target=p_target, energy_target=e_target)
+    res = _solve_fractions(
+        usable, [prices[f.id] for f in usable], min_roughage=min_roughage_for(requirement["state"]),
+        protein_target=requirement["target_protein_percent"],
+        energy_target=requirement["target_energy_kcal_per_kg"],
+    )
     if res.success:
         return {"shares": [(f, x) for f, x in zip(usable, res.x) if x > 0.0005], "skipped": skipped}
+    return {"reason": _why_infeasible(requirement, usable), "skipped": skipped}
 
-    best_p = _solve_fractions(usable, [-f.protein_percent for f in usable])
-    best_e = _solve_fractions(usable, [-f.energy_kcal_per_kg for f in usable])
-    if best_p.success and -best_p.fun < p_target - 1e-6:
-        reason = _("البروتين ناقص: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s. أضف صنف أعلى بروتين مثل كسب فول الصويا.",
-                   best=f"{-best_p.fun:.1f}%", target=f"{p_target:g}%")
-    elif best_e.success and -best_e.fun < e_target - 1e-6:
-        reason = _("الطاقة ناقصة بأصنافك — أضف حبوب مثل الذرة أو الشعير.")
-    else:
-        reason = _("ما تقدر أصنافك تجمع البروتين والطاقة المطلوبين مع بعض — أضف صنف ثاني.")
-    return {"reason": reason, "skipped": skipped}
+
+def check_mix(*, requirement: dict, shares: list) -> list[str]:
+    """أسباب رفض خلطة المستخدم (بند إضافي 216). قائمة فاضية = مقبولة."""
+    missing = [f.name for f, _share in shares if not _has_nutrition(f)]
+    if missing:
+        return [_("ما أقدر أتأكد من الخلطة — أكمل البروتين والطاقة لـ: %(names)s", names="، ".join(missing))]
+    problems = []
+    protein = sum(share * f.protein_percent for f, share in shares)
+    energy = sum(share * f.energy_kcal_per_kg for f, share in shares)
+    roughage = sum(share for f, share in shares if is_roughage(f))
+    min_rough = min_roughage_for(requirement["state"])
+    if roughage < min_rough - 0.001:
+        problems.append(_("الحبوب والمركّز زايدة: العلف الخشن %(now)s وأقل شي %(min)s.",
+                          now=f"{roughage * 100:.0f}%", min=f"{min_rough * 100:.0f}%"))
+    if protein < requirement["target_protein_percent"] - 0.05:
+        problems.append(_("البروتين ناقص: %(now)s والمطلوب %(target)s.",
+                          now=f"{protein:.1f}%", target=f"{requirement['target_protein_percent']:g}%"))
+    if protein > MIX_MAX_PROTEIN + 0.05:
+        problems.append(_("البروتين زايد: %(now)s وأعلى شي %(max)s.",
+                          now=f"{protein:.1f}%", max=f"{MIX_MAX_PROTEIN:g}%"))
+    if energy < requirement["target_energy_kcal_per_kg"] - 0.5:
+        problems.append(_("الطاقة ناقصة: %(now)s والمطلوب %(target)s.",
+                          now=f"{energy:.0f}", target=f"{requirement['target_energy_kcal_per_kg']:g}"))
+    return problems
+
+
+def suggest_mix(*, requirement: dict, feeds: list, wanted: dict) -> dict:
+    """أقرب نسب *صحيحة* لرغبة المستخدم `wanted` = {feed.id: حصة} — أقل تغيير
+    ممكن يخليها تشبّع وتعطي البروتين والطاقة. ترجع {"percents": {id: نسبة}}
+    (مجموعها 100) أو {"reason": ...}."""
+    from scipy.optimize import linprog
+
+    usable = [f for f in feeds if _has_nutrition(f)]
+    if not any(is_roughage(f) for f in usable):
+        return {"reason": _no_roughage_reason()}
+
+    n = len(usable)
+    # المتغيّرات: n حصص ثم n فروقات |الحصة - المطلوبة| ونصغّر مجموعها
+    cost = [0.0] * n + [1.0] * n
+    A_ub, b_ub = [], []
+    for i, f in enumerate(usable):
+        diff = [0.0] * (2 * n)
+        diff[i], diff[n + i] = 1.0, -1.0
+        A_ub.append(diff)
+        b_ub.append(wanted.get(f.id, 0.0))
+        diff = [0.0] * (2 * n)
+        diff[i], diff[n + i] = -1.0, -1.0
+        A_ub.append(diff)
+        b_ub.append(-wanted.get(f.id, 0.0))
+    zeros = [0.0] * n
+    # هامش صغير عشان تقريب النسب لخانة عشرية ما يطيّحها تحت الحد
+    A_ub.append([-1.0 if is_roughage(f) else 0.0 for f in usable] + zeros)
+    b_ub.append(-(min_roughage_for(requirement["state"]) + 0.002))
+    A_ub.append([-f.protein_percent for f in usable] + zeros)
+    b_ub.append(-(requirement["target_protein_percent"] + 0.05))
+    A_ub.append([f.protein_percent for f in usable] + zeros)
+    b_ub.append(MIX_MAX_PROTEIN - 0.05)
+    A_ub.append([-f.energy_kcal_per_kg for f in usable] + zeros)
+    b_ub.append(-(requirement["target_energy_kcal_per_kg"] + 2))
+
+    res = linprog(c=cost, A_ub=A_ub, b_ub=b_ub, A_eq=[[1.0] * n + zeros], b_eq=[1.0],
+                  bounds=[(0, 1)] * (2 * n), method="highs")
+    if not res.success:
+        return {"reason": _why_infeasible(requirement, usable)}
+
+    percents = {f.id: round(float(x) * 100, 1) for f, x in zip(usable, res.x[:n])}
+    biggest = max(percents, key=percents.get)
+    percents[biggest] = round(percents[biggest] + 100 - sum(percents.values()), 1)
+    return {"percents": percents}
 
 
 def group_mix_result(*, requirement: dict, shares: list, prices: dict, heads: int) -> dict:
@@ -570,7 +669,7 @@ def group_mix_result(*, requirement: dict, shares: list, prices: dict, heads: in
         "protein_ok": None if protein is None else protein >= requirement["target_protein_percent"] - 0.05,
         "energy_ok": None if energy is None else energy >= requirement["target_energy_kcal_per_kg"] - 0.5,
         "roughage_percent": round(roughage * 100),
-        "roughage_ok": roughage >= MIX_MIN_ROUGHAGE - 0.001,
+        "roughage_ok": roughage >= min_roughage_for(requirement["state"]) - 0.001,
         "high_copper": [f.name for f, _share in shares if f.contains_high_copper],
     }
 

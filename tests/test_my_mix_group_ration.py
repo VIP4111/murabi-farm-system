@@ -44,7 +44,7 @@ def test_cheap_grain_never_pushes_roughage_below_minimum(feeds):
     prices = {feeds["barley"].id: 0.1, feeds["corn"].id: 0.1, feeds["alfalfa"].id: 50.0}
     solved = svc.economic_mix(requirement=_req("maintenance"), feeds=selected, prices=prices)
     roughage = sum(x for f, x in solved["shares"] if svc.is_roughage(f))
-    assert roughage >= svc.MIX_MIN_ROUGHAGE - 1e-6
+    assert roughage >= svc.min_roughage_for("maintenance") - 1e-6
 
 
 def test_grain_only_selection_is_refused(feeds):
@@ -121,9 +121,10 @@ def test_open_price_mode_rejects_percentages_not_summing_to_100(logged_in_client
     assert "مجموع النسب لازم يكون 100" in html
 
 
-def test_open_price_mode_warns_when_roughage_is_low(logged_in_client, feeds):
+def test_grain_only_without_percentages_asks_for_roughage(logged_in_client, feeds):
     html = _post(logged_in_client, [feeds["barley"], feeds["corn"]], mode="manual").data.decode()
-    assert "خطر انتفاخ وحموضة" in html
+    assert "علّم على صنف علف خشن" in html
+    assert "الخلطة في اليوم" not in html
 
 
 def test_bad_numbers_and_empty_selection_are_handled(logged_in_client, feeds):
@@ -151,3 +152,56 @@ def test_fattening_mix_is_solvable_with_a_protein_source(feeds):
 def test_screen_offers_fattening_and_names_growth_as_young(logged_in_client, feeds):
     html = logged_in_client.get("/feed/my-mix").data.decode()
     assert 'value="fattening"' in html and "تسمين" in html and "نمو الصغار" in html
+
+
+# ---------- بند إضافي 216: رفض الخلطة الزايدة مع تعديل ----------
+
+def test_too_much_grain_is_rejected_with_an_adjustment(logged_in_client, feeds):
+    extra = {"mode": "manual", f"percent_{feeds['barley'].id}": "90", f"percent_{feeds['alfalfa'].id}": "10"}
+    html = _post(logged_in_client, feeds.values(), **extra).data.decode()
+    assert "خلطتك مرفوضة" in html and "الحبوب والمركّز زايدة" in html
+    assert "التعديل المقترح" in html and "طبّق التعديل" in html
+    assert "الخلطة في اليوم" not in html
+
+
+@pytest.mark.parametrize("state", ["maintenance", "growth", "late_pregnancy", "lactation", "fattening", "breeding_active"])
+def test_suggested_percentages_always_pass_the_check(feeds, state):
+    soy = _feed("كسب صويا", "concentrate", 44.0, 3155, price=3.0)
+    selected = list(feeds.values()) + [soy]
+    solved = svc.suggest_mix(requirement=_req(state), feeds=selected, wanted={f.id: 0.25 for f in selected})
+    assert sum(solved["percents"].values()) == pytest.approx(100)
+    shares = [(f, solved["percents"][f.id] / 100) for f in selected]
+    assert svc.check_mix(requirement=_req(state), shares=shares) == []
+
+
+def test_too_much_protein_is_rejected(feeds):
+    soy = _feed("كسب صويا", "concentrate", 44.0, 3155)
+    problems = svc.check_mix(requirement=_req("lactation"), shares=[(soy, 0.6), (feeds["alfalfa"], 0.4)])
+    assert any("البروتين زايد" in p for p in problems)
+
+
+def test_blank_percentages_are_filled_by_the_system(logged_in_client, feeds):
+    html = _post(logged_in_client, feeds.values(), mode="manual").data.decode()
+    assert "النظام حط لك النسب المناسبة" in html
+    assert "الرأس الواحد ياكل في اليوم" in html and "1.625" in html
+
+
+@pytest.mark.parametrize("weight", ["1000", "2"])
+def test_unrealistic_head_weight_is_refused(logged_in_client, feeds, weight):
+    html = _post(logged_in_client, feeds.values(), weight=weight).data.decode()
+    assert "بين 5 و150 كيلو" in html
+    assert "الخلطة في اليوم" not in html
+
+
+def test_old_optimizer_requires_roughage(feeds):
+    grain_only = [feeds["barley"], feeds["corn"]]
+    assert svc.optimize_blend(requirement=_req("maintenance"), feeds=grain_only)["feasible"] is False
+    result = svc.optimize_blend(requirement=_req("maintenance"), feeds=list(feeds.values()))
+    assert sum(b["percent"] for b in result["blend"] if svc.is_roughage(b["feed"])) >= 29.9
+
+
+def test_fattening_route_is_inferred_as_fattening(app):
+    from types import SimpleNamespace as NS
+    for route, expected in (("fattening", "fattening"), ("newborn", "growth")):
+        animal = NS(gender="أنثى", purpose="تسمين", species="sheep", birth_date=None, workflow=NS(route=route, current_stage=8))
+        assert svc.infer_physiological_state(animal) == expected

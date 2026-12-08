@@ -438,6 +438,8 @@ def my_mix():
     reason = None
     skipped = []
     requirement = None
+    rejected = None
+    auto_filled = False
 
     if request.method == "POST":
         selected_ids = set(request.form.getlist("feed_ids"))
@@ -449,8 +451,12 @@ def my_mix():
             weight = _positive_number(request.form.get("weight"))
             if heads < 1 or weight is None:
                 raise ValueError("heads/weight")
+            if not 5 <= weight <= 150:
+                raise OverflowError("weight")
             typed_prices = {f.id: _positive_number(request.form.get(f"price_{f.id}")) for f in selected}
             percents = {f.id: _positive_number(request.form.get(f"percent_{f.id}"), allow_zero=True) for f in selected}
+        except OverflowError:
+            reason = _("وزن الرأس الواحد لازم يكون بين 5 و150 كيلو — لا تكتب وزن القطيع كله.")
         except ValueError:
             reason = _("تأكد من الأرقام: عدد الرؤوس والوزن لازم أكبر من صفر، وما فيه رقم سالب.")
         else:
@@ -483,13 +489,32 @@ def my_mix():
                     solved = svc.economic_mix(requirement=requirement, feeds=selected, prices=prices)
                     shares, reason, skipped = solved.get("shares"), solved.get("reason"), solved["skipped"]
                 elif all(v is None for v in percents.values()):
-                    shares = [(f, 1 / len(selected)) for f in selected]
+                    # ما كتب نسب — النظام يحطها (أقرب شي للتساوي ويحقق الاحتياج)
+                    wanted = {f.id: 1 / len(selected) for f in selected}
+                    solved = svc.suggest_mix(requirement=requirement, feeds=selected, wanted=wanted)
+                    if "percents" in solved:
+                        shares = [(f, solved["percents"][f.id] / 100) for f in selected if solved["percents"].get(f.id)]
+                        auto_filled = True
+                    else:
+                        reason = solved["reason"]
                 else:
                     total = sum(v or 0 for v in percents.values())
+                    problems = []
                     if abs(total - 100) > 0.5:
-                        reason = _("مجموع النسب لازم يكون 100 — مجموعها الحين %(total)s.", total=f"{total:g}")
+                        problems.append(_("مجموع النسب لازم يكون 100 — مجموعها الحين %(total)s.", total=f"{total:g}"))
+                    mine = [(f, percents[f.id] / total) for f in selected if percents[f.id]] if total else []
+                    if mine:
+                        problems += svc.check_mix(requirement=requirement, shares=mine)
+                    if problems:
+                        solved = svc.suggest_mix(requirement=requirement, feeds=selected, wanted={f.id: x for f, x in mine})
+                        suggested = solved.get("percents")
+                        rejected = {"problems": problems, "reason": solved.get("reason"), "rows": [
+                            {"feed": f, "mine": percents[f.id] or 0, "percent": suggested.get(f.id, 0),
+                             "kg_per_head": round(suggested.get(f.id, 0) / 100 * requirement["daily_dry_matter_kg"], 3)}
+                            for f in selected
+                        ] if suggested else []}
                     else:
-                        shares = [(f, percents[f.id] / total) for f in selected if percents[f.id]]
+                        shares = mine
                 if shares:
                     result = svc.group_mix_result(requirement=requirement, shares=shares, prices=prices, heads=heads)
 
@@ -499,7 +524,7 @@ def my_mix():
         roughage_ids={f.id for f in feeds if svc.is_roughage(f)},
         states=states, state_labels=svc.STATE_LABELS_AR,
         requirement=requirement, result=result, reason=reason, skipped=skipped,
-        min_roughage=round(svc.MIX_MIN_ROUGHAGE * 100),
+        rejected=rejected, auto_filled=auto_filled,
     )
 
 

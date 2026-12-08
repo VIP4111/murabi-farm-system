@@ -13,9 +13,9 @@ from factories import make_animal, make_barn, make_feed
 
 
 def _make_usable_feeds():
-    make_feed(name="برسيم", unit_price=1.5, protein_percent=18, energy_kcal_per_kg=2400, available_qty=100)
+    make_feed(name="برسيم", feed_class="roughage", unit_price=1.5, protein_percent=18, energy_kcal_per_kg=2400, available_qty=100)
     make_feed(name="شعير", unit_price=1.0, protein_percent=11, energy_kcal_per_kg=3000, available_qty=100)
-    make_feed(name="تبن", unit_price=0.5, protein_percent=4, energy_kcal_per_kg=1800, available_qty=100)
+    make_feed(name="تبن", feed_class="roughage", unit_price=0.5, protein_percent=4, energy_kcal_per_kg=1800, available_qty=100)
 
 
 def test_barn_daily_blend_feasible_with_weighed_animals(app):
