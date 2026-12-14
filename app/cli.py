@@ -298,6 +298,10 @@ DEFAULT_FEED_LIBRARY = [
     {"name": "كسب فول الصويا 44%", "feed_class": "concentrate", "protein_percent": 44.0, "energy_kcal_per_kg": 3155, "fiber_percent": 6.0},
     {"name": "نخالة قمح", "feed_class": "concentrate", "protein_percent": 14.5, "energy_kcal_per_kg": 2510, "fiber_percent": 11.0},
     {"name": "ذرة صفراء", "feed_class": "concentrate", "protein_percent": 8.5, "energy_kcal_per_kg": 3227, "fiber_percent": 2.5},
+    # بند إضافي 218 — الرودس بطلبك. `on_create` = سعر ووزن الربطة وقت الإضافة
+    # أول مرة بس؛ النشر اللي بعده ما يكتب فوق سعرك لو غيّرته.
+    {"name": "رودس مجفف", "feed_class": "roughage", "protein_percent": 9.0, "energy_kcal_per_kg": 1900, "fiber_percent": 33.0,
+     "on_create": {"unit": "ربطة", "unit_weight_kg": 14, "unit_price": 15}},
 ]
 
 
@@ -578,7 +582,7 @@ def register_cli(app):
         for entry in DEFAULT_FEED_LIBRARY:
             feed = Feed.query.filter_by(name=entry["name"]).first()
             if not feed:
-                feed = Feed(name=entry["name"], status="active")
+                feed = Feed(name=entry["name"], status="active", **entry.get("on_create", {}))
                 db.session.add(feed)
             feed.feed_class = entry["feed_class"]
             feed.protein_percent = entry["protein_percent"]
