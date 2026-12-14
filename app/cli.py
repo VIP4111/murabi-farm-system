@@ -295,7 +295,7 @@ DEFAULT_FEED_LIBRARY = [
     {"name": "مكعب مركّز 18% (بهم)", "feed_class": "concentrate", "protein_percent": 18.0, "energy_kcal_per_kg": 3059, "fiber_percent": 6.0},
     {"name": "برسيم مجفف", "feed_class": "roughage", "protein_percent": 17.0, "energy_kcal_per_kg": 2271, "fiber_percent": 25.0},
     {"name": "تبن قمح/شعير", "feed_class": "roughage", "protein_percent": 3.5, "energy_kcal_per_kg": 1554, "fiber_percent": 38.0},
-    {"name": "كسب فول الصويا 44%", "feed_class": "concentrate", "protein_percent": 44.0, "energy_kcal_per_kg": 3155, "fiber_percent": 6.0},
+    {"name": "كسب فول الصويا", "old_name": "كسب فول الصويا 44%", "feed_class": "concentrate", "protein_percent": 44.0, "energy_kcal_per_kg": 3155, "fiber_percent": 6.0},
     {"name": "نخالة قمح", "feed_class": "concentrate", "protein_percent": 14.5, "energy_kcal_per_kg": 2510, "fiber_percent": 11.0},
     {"name": "ذرة صفراء", "feed_class": "concentrate", "protein_percent": 8.5, "energy_kcal_per_kg": 3227, "fiber_percent": 2.5},
     # بند إضافي 218 — الرودس بطلبك. `on_create` = سعر ووزن الربطة وقت الإضافة
@@ -581,13 +581,18 @@ def register_cli(app):
         # `name`، صفر سعر مفروض (يعبّيه المالك بنفسه).
         for entry in DEFAULT_FEED_LIBRARY:
             feed = Feed.query.filter_by(name=entry["name"]).first()
+            if not feed and entry.get("old_name"):
+                feed = Feed.query.filter_by(name=entry["old_name"]).first()
+                if feed:
+                    feed.name = entry["name"]
             if not feed:
                 feed = Feed(name=entry["name"], status="active", **entry.get("on_create", {}))
                 db.session.add(feed)
-            feed.feed_class = entry["feed_class"]
-            feed.protein_percent = entry["protein_percent"]
-            feed.energy_kcal_per_kg = entry["energy_kcal_per_kg"]
-            feed.fiber_percent = entry["fiber_percent"]
+            # بند إضافي 219 — نعبّي الفاضي بس: كان كل نشر يكتب فوق أرقامك
+            # (مثلاً صويا 48 ترجع 44).
+            for field in ("feed_class", "protein_percent", "energy_kcal_per_kg", "fiber_percent"):
+                if getattr(feed, field) is None:
+                    setattr(feed, field, entry[field])
         db.session.commit()
 
         click.echo("تمت التهيئة بنجاح.")

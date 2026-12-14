@@ -455,6 +455,9 @@ def my_mix():
                 raise OverflowError("weight")
             typed_prices = {f.id: _positive_number(request.form.get(f"price_{f.id}")) for f in selected}
             percents = {f.id: _positive_number(request.form.get(f"percent_{f.id}"), allow_zero=True) for f in selected}
+            proteins = {f.id: _positive_number(request.form.get(f"protein_{f.id}"), allow_zero=True) for f in selected}
+            if any(v is not None and v > 100 for v in proteins.values()):
+                raise ValueError("protein")
         except OverflowError:
             reason = _("وزن الرأس الواحد لازم يكون بين 5 و150 كيلو — لا تكتب وزن القطيع كله.")
         except ValueError:
@@ -479,9 +482,24 @@ def my_mix():
                                 entity_type="Feed", entity_id=f.id, details=f"{f.name}: {f.unit_price}",
                             ))
                             saved.append(f.name)
-                if saved:
+                # تعديل البروتين من نفس الشاشة (بند إضافي 219)
+                changed = []
+                if current_user.has_permission("feed.manage"):
+                    for f in selected:
+                        value = proteins[f.id]
+                        if value is not None and value != f.protein_percent:
+                            db.session.add(AuditLog(
+                                actor_user_id=current_user.id, action="feed.protein_set",
+                                entity_type="Feed", entity_id=f.id, details=f"{f.name}: {f.protein_percent} -> {value}",
+                            ))
+                            f.protein_percent = value
+                            changed.append(f.name)
+                if saved or changed:
                     db.session.commit()
+                if saved:
                     flash(_("تم حفظ سعر: %(names)s", names="، ".join(saved)), "success")
+                if changed:
+                    flash(_("تم حفظ البروتين: %(names)s", names="، ".join(changed)), "success")
 
                 requirement = svc.daily_requirement(weight_kg=weight, state=state)
                 shares = None
@@ -491,7 +509,14 @@ def my_mix():
                 elif all(v is None for v in percents.values()):
                     # ما كتب نسب — النظام يحطها (أقرب شي للتساوي ويحقق الاحتياج)
                     wanted = {f.id: 1 / len(selected) for f in selected}
-                    solved = svc.suggest_mix(requirement=requirement, feeds=selected, wanted=wanted)
+                    # بند إضافي 219 — بدون نسب منك: نخلي البروتين قريب من المطلوب
+                    # (الزيادة صويا على الفاضي)، ولو ما ضبطت نرجع للحد الأعلى.
+                    solved = svc.suggest_mix(
+                        requirement=requirement, feeds=selected, wanted=wanted,
+                        max_protein=requirement["target_protein_percent"] + 1,
+                    )
+                    if "reason" in solved:
+                        solved = svc.suggest_mix(requirement=requirement, feeds=selected, wanted=wanted)
                     if "percents" in solved:
                         shares = [(f, solved["percents"][f.id] / 100) for f in selected if solved["percents"].get(f.id)]
                         auto_filled = True

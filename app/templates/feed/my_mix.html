@@ -37,7 +37,14 @@
         <span>{{ f.name }}</span>
         {% if f.id in roughage_ids %}<span class="badge on">{{ _('خشن') }}</span>{% endif %}
       </label>
-      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:4px;">
+        {% if current_user.has_permission('feed.manage') %}
+        <label style="display:flex; align-items:center; gap:6px; margin:0; font-size:13px;">{{ _('البروتين') }}%
+          <input name="protein_{{ f.id }}" type="number" min="0" max="100" step="0.1" inputmode="decimal" value="{{ request.form.get('protein_' ~ f.id, f.protein_percent if f.protein_percent is not none else '') }}" style="width:80px; margin:0;">
+        </label>
+        {% else %}
+        <small style="color:var(--muted);">{{ _('البروتين') }}%: {{ f.protein_percent if f.protein_percent is not none else '—' }}</small>
+        {% endif %}
         {% if saved_prices[f.id] is none %}
         <input name="price_{{ f.id }}" type="number" min="0" step="0.001" inputmode="decimal" placeholder="{{ _('سعر الكيلو (غير مسجّل)') }}" value="{{ request.form.get('price_' ~ f.id, '') }}" style="flex:1; min-width:140px; margin:0;">
         {% else %}

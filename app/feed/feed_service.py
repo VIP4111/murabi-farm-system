@@ -614,7 +614,7 @@ def check_mix(*, requirement: dict, shares: list) -> list[str]:
     return problems
 
 
-def suggest_mix(*, requirement: dict, feeds: list, wanted: dict) -> dict:
+def suggest_mix(*, requirement: dict, feeds: list, wanted: dict, max_protein: float = MIX_MAX_PROTEIN) -> dict:
     """أقرب نسب *صحيحة* لرغبة المستخدم `wanted` = {feed.id: حصة} — أقل تغيير
     ممكن يخليها تشبّع وتعطي البروتين والطاقة. ترجع {"percents": {id: نسبة}}
     (مجموعها 100) أو {"reason": ...}."""
@@ -644,7 +644,7 @@ def suggest_mix(*, requirement: dict, feeds: list, wanted: dict) -> dict:
     A_ub.append([-f.protein_percent for f in usable] + zeros)
     b_ub.append(-(requirement["target_protein_percent"] + 0.05))
     A_ub.append([f.protein_percent for f in usable] + zeros)
-    b_ub.append(MIX_MAX_PROTEIN - 0.05)
+    b_ub.append(max_protein - 0.05)
     A_ub.append([-f.energy_kcal_per_kg for f in usable] + zeros)
     b_ub.append(-(requirement["target_energy_kcal_per_kg"] + 2))
 
