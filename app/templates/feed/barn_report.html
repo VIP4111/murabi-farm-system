@@ -46,6 +46,9 @@
 </div>
 {% endif %}
 
+{% if result.skipped_no_unit_weight %}
+<div class="notice">⚠️ {{ _('ما دخلت بالخلطة لأن وزن الوحدة غير مسجَّل (كم كيلو بالكيس أو الربطة):') }} {{ result.skipped_no_unit_weight|join('، ') }}</div>
+{% endif %}
 {% if result.feasible %}
 <div class="card">
   <h3 style="font-size:15px;">{{ _('الخلطة المقترحة لكل الحظيرة') }}</h3>

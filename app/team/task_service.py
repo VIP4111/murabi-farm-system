@@ -648,7 +648,9 @@ def _distribute_barn_feed(task: Task) -> None:
     for item in result["blend"]:
         try:
             feed_svc.record_movement(
-                feed=item["feed"], movement_type="out", quantity=item["quantity_kg"],
+                # المخزون بوحدة الصنف (طن/كيس...) مو بالكيلو (بند إضافي 217)
+                feed=item["feed"], movement_type="out",
+                quantity=feed_svc.kg_to_units(item["feed"], item["quantity_kg"]),
                 barn_id=task.barn_id, note=f"توزيع علف تلقائي — مهمة #{task.id}",
                 created_by_id=task.assignee_id,
             )

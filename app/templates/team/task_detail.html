@@ -38,6 +38,9 @@
   {% if ctx.feeding_blend %}
   <hr>
   <p><b>🌾 {{ _('خلطة اليوم المقترحة (تُحسب تلقائياً من المخزون الفعلي)') }}</b></p>
+  {% if ctx.feeding_blend.skipped_no_unit_weight %}
+  <div class="notice">⚠️ {{ _('ما دخلت بالخلطة لأن وزن الوحدة غير مسجَّل (كم كيلو بالكيس أو الربطة):') }} {{ ctx.feeding_blend.skipped_no_unit_weight|join('، ') }}</div>
+  {% endif %}
   {% if ctx.feeding_blend.feasible %}
   <p style="color:var(--muted); font-size:12px;">{{ _('محسوبة لـ') }} {{ ctx.feeding_blend.animals_included }} {{ _('رأس نشط عندهم وزن مسجّل') }}{% if ctx.feeding_blend.animals_skipped %} — {{ ctx.feeding_blend.animals_skipped }} {{ _('رأس بدون وزن مسجّل استُثنوا من الحساب') }}{% endif %}.</p>
   <div class="table-scroll">

@@ -40,6 +40,9 @@
 {% endif %}
 
 {% if result %}
+{% if result.skipped_no_unit_weight %}
+<div class="notice">⚠️ {{ _('ما دخلت بالخلطة لأن وزن الوحدة غير مسجَّل (كم كيلو بالكيس أو الربطة):') }} {{ result.skipped_no_unit_weight|join('، ') }}</div>
+{% endif %}
 <div class="card">
   {% if not result.feasible %}
   <div class="notice">⚠️ {{ result.reason }}</div>

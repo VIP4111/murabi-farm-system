@@ -163,7 +163,7 @@ def ration_profile(ration: FeedRation) -> dict:
     total_percent = sum(item.percent for item in ration.items) or 1
     protein = sum((item.percent / total_percent) * (item.feed.protein_percent or 0) for item in ration.items)
     energy = sum((item.percent / total_percent) * (item.feed.energy_kcal_per_kg or 0) for item in ration.items)
-    cost_per_kg = sum((item.percent / total_percent) * (item.feed.unit_price or 0) for item in ration.items)
+    cost_per_kg = sum((item.percent / total_percent) * (price_per_kg(item.feed) or 0) for item in ration.items)
     # كالسيوم/فسفور (بند إضافي 51) — أساس حارس نسبة 2:1
     calcium = sum((item.percent / total_percent) * (item.feed.calcium_percent or 0) for item in ration.items)
     phosphorus = sum((item.percent / total_percent) * (item.feed.phosphorus_percent or 0) for item in ration.items)
@@ -267,7 +267,7 @@ def recommend_rations(*, requirement: dict, limit: int = 5) -> list[dict]:
         stock_ok = True
         for item in ration.items:
             needed_for_item = requirement["daily_dry_matter_kg"] * (item.percent / 100)
-            if (item.feed.available_qty or 0) < needed_for_item:
+            if stock_kg(item.feed) < needed_for_item:
                 stock_ok = False
                 break
 
@@ -395,13 +395,18 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
     بنسبة 100% حتى لو كان الأرخص، لأن خلطة حقيقية عملياً تحتاج تنويعاً.
     **تنبيه صادق**: القيد مبسّط اجتهادي، مو معادلة تغذية معتمدة — راجع
     طبيب/مختص تغذية قبل اعتماد أي خلطة فعلياً بمزرعتك."""
-    usable_feeds = [f for f in feeds if f.unit_price is not None and f.protein_percent is not None and f.energy_kcal_per_kg is not None]
+    complete = [f for f in feeds if f.unit_price is not None and f.protein_percent is not None and f.energy_kcal_per_kg is not None]
+    # بند إضافي 217 — سعر الطن/الكيس مو سعر كيلو: لازم نعرف وزن الوحدة
+    usable_feeds = [f for f in complete if kg_per_unit(f)]
+    skipped = [f.name for f in complete if not kg_per_unit(f)]
     if not usable_feeds:
-        return {"feasible": False, "reason": _("ما فيه مكوّنات علف عندها بروتين وطاقة وسعر وحدة مسجَّلة بالكامل — أكمل بيانات مكوّنات العلف أولاً.")}
+        reason = _("ما فيه مكوّنات علف عندها بروتين وطاقة وسعر وحدة مسجَّلة بالكامل — أكمل بيانات مكوّنات العلف أولاً.")
+        return {"feasible": False, "reason": reason, "skipped_no_unit_weight": skipped}
 
     # بند إضافي 216 — نفس أمان "خلطتي": ما نقترح خلطة كلها حبوب
     if not any(is_roughage(f) for f in usable_feeds):
-        return {"feasible": False, "reason": _("ما فيه علف خشن (برسيم أو تبن) ببيانات كاملة وسعر — أضفه أو أكمل بياناته، الخلطة ما تصير بدونه.")}
+        return {"feasible": False, "reason": _("ما فيه علف خشن (برسيم أو تبن) ببيانات كاملة وسعر — أضفه أو أكمل بياناته، الخلطة ما تصير بدونه."),
+                "skipped_no_unit_weight": skipped}
 
     from scipy.optimize import linprog
 
@@ -410,7 +415,7 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
     target_energy = requirement["target_energy_kcal_per_kg"]
     n = len(usable_feeds)
 
-    c = [f.unit_price for f in usable_feeds]
+    c = [price_per_kg(f) for f in usable_feeds]
     A_eq = [[1.0] * n]
     b_eq = [dmi]
     A_ub = [
@@ -435,6 +440,7 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
         return {
             "feasible": False,
             "reason": _("ما فيه خلطة ممكنة بمكوّنات العلف الحالية تحقق الاحتياج المطلوب — أضف مكوّنات أعلى بروتين/طاقة، أو راجع الأهداف."),
+            "skipped_no_unit_weight": skipped,
         }
 
     blend = []
@@ -442,13 +448,13 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
     for feed, qty in zip(usable_feeds, res.x):
         if qty < 0.001:
             continue
-        cost = round(qty * feed.unit_price, 3)
+        cost = round(qty * price_per_kg(feed), 3)
         total_cost += cost
         blend.append({
             "feed": feed, "quantity_kg": round(qty, 3),
             "percent": round(100 * qty / dmi, 1) if dmi else 0,
             "cost": cost,
-            "stock_ok": (feed.available_qty or 0) >= qty,
+            "stock_ok": stock_kg(feed) >= qty,
         })
     blend.sort(key=lambda b: -b["percent"])
 
@@ -458,6 +464,7 @@ def optimize_blend(*, requirement: dict, feeds: list, max_fraction: float = 0.6)
         "blend": blend,
         "total_daily_cost": round(total_cost, 2),
         "all_stock_ok": all(b["stock_ok"] for b in blend),
+        "skipped_no_unit_weight": skipped,
     }
 
 
@@ -496,6 +503,22 @@ def price_per_kg(feed: Feed) -> float | None:
     if feed.unit_price is None or not weight:
         return None
     return feed.unit_price / weight
+
+
+def kg_to_units(feed: Feed, quantity_kg: float) -> float | None:
+    """من كيلو لوحدة الصنف (المخزون وحركاته محفوظة بوحدة الصنف، مو بالكيلو)."""
+    weight = kg_per_unit(feed)
+    return None if not weight else round(quantity_kg / weight, 6)
+
+
+def stock_kg(feed: Feed) -> float:
+    """المخزون المتوفر بالكيلو — صنف ما نعرف وزن وحدته يُعتبر صفراً."""
+    return (feed.available_qty or 0) * (kg_per_unit(feed) or 0)
+
+
+def movement_kg(movement: FeedMovement) -> float:
+    # وزن وحدة غير معروف: نبقيها كما هي (نفس السلوك السابق)
+    return movement.quantity * (kg_per_unit(movement.feed) or 1)
 
 
 def _has_nutrition(feed: Feed) -> bool:
@@ -696,7 +719,7 @@ def calculate_fcr(*, barn_id: int, start_date: date, end_date: date) -> dict:
                  .filter_by(barn_id=barn_id, movement_type="out")
                  .filter(FeedMovement.created_at >= range_start, FeedMovement.created_at <= range_end)
                  .all())
-    total_feed_kg = sum(m.quantity for m in movements)
+    total_feed_kg = sum(movement_kg(m) for m in movements)
     total_feed_cost = sum(m.quantity * (m.feed.unit_price or 0) for m in movements)
 
     animals = Animal.query.filter_by(barn_id=barn_id, status="active").all()
@@ -815,18 +838,15 @@ def heat_fcr_signal(*, barn_id: int, as_of_date: date | None = None) -> dict | N
     def _avg_daily_per_animal(start, end):
         range_start = datetime.combine(start, time.min)
         range_end = datetime.combine(end, time.max)
-        total = (
-            db.session.query(db.func.coalesce(db.func.sum(FeedMovement.quantity), 0))
-            .filter(
-                FeedMovement.barn_id == barn_id,
-                FeedMovement.movement_type == "out",
-                FeedMovement.created_at >= range_start,
-                FeedMovement.created_at <= range_end,
-            )
-            .scalar()
-        )
+        movements = FeedMovement.query.filter(
+            FeedMovement.barn_id == barn_id,
+            FeedMovement.movement_type == "out",
+            FeedMovement.created_at >= range_start,
+            FeedMovement.created_at <= range_end,
+        ).all()
+        total = sum(movement_kg(m) for m in movements)
         days = (end - start).days + 1
-        return (total or 0) / days / animals_count
+        return total / days / animals_count
 
     recent_avg = _avg_daily_per_animal(recent_start, as_of)
     baseline_avg = _avg_daily_per_animal(baseline_start, baseline_end)
