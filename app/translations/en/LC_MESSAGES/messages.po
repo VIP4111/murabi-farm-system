@@ -16171,3 +16171,53 @@ msgstr "Left out of the mix because the unit weight is not recorded (how many kg
 #, python-format
 msgid "تم حفظ البروتين: %(names)s"
 msgstr "Protein saved for: %(names)s"
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "المطلوب لهذا الغرض: بروتين %(p)s وطاقة %(e)s وعلف خشن %(r)s على الأقل."
+msgstr "This purpose needs: protein %(p)s, energy %(e)s, and at least %(r)s roughage."
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "البروتين ناقص: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s (ناقص %(gap)s)."
+msgstr "Protein is short: the most your feeds reach is %(best)s and the target is %(target)s (short by %(gap)s)."
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "الطاقة ناقصة: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s (ناقص %(gap)s)، لأن العلف الخشن ياخذ جزء من الخلطة وطاقته قليلة."
+msgstr "Energy is short: the most your feeds reach is %(best)s and the target is %(target)s (short by %(gap)s), because roughage takes a share of the mix and has low energy."
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "لو حققنا البروتين المطلوب تنزل الطاقة إلى %(best)s والمطلوب %(target)s (ناقص %(gap)s)، ولو رفعنا الطاقة أكثر يختل البروتين."
+msgstr "If we meet the protein target, energy drops to %(best)s versus the %(target)s needed (short by %(gap)s); raising energy further throws protein off."
+
+#: app/feed/feed_service.py
+msgid "ما تقدر أصنافك تجمع البروتين والطاقة المطلوبين مع بعض."
+msgstr "Your feeds cannot meet the protein and energy targets together."
+
+#: app/feed/feed_service.py
+msgid "أضف حبوب عالية الطاقة مثل الذرة الصفراء."
+msgstr "Add a high-energy grain such as yellow corn."
+
+#: app/feed/feed_service.py
+msgid "أضف صنف عالي البروتين مثل كسب فول الصويا."
+msgstr "Add a high-protein feed such as soybean meal."
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "بدّل %(names)s ببرسيم مجفف، فبروتينه وطاقته أعلى."
+msgstr "Swap %(names)s for dried alfalfa, which has higher protein and energy."
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "زد الكمية اليومية للرأس من %(now)s إلى %(more)s كجم: نعوّض نقص الطاقة بالكمية بدل النسبة."
+msgstr "Raise the daily amount per head from %(now)s to %(more)s kg: make up the energy gap with quantity instead of ratio."
+
+#: app/feed/feed_service.py
+msgid "إذا تقبل نمو أبطأ، اختر غرض احتياجه أقل (مثل «عادي» أو «نمو الصغار»)."
+msgstr "If you accept slower growth, pick a purpose with lower needs (such as “normal” or “young growth”)."
+
+#: app/feed/feed_service.py
+msgid "اقتراحات:"
+msgstr "Suggestions:"

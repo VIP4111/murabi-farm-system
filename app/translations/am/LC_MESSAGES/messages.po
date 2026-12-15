@@ -16171,3 +16171,53 @@ msgstr "የአንድ ክፍል ክብደት (በከረጢት ወይም በእስ
 #, python-format
 msgid "تم حفظ البروتين: %(names)s"
 msgstr "ፕሮቲን ተቀምጧል፦ %(names)s"
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "المطلوب لهذا الغرض: بروتين %(p)s وطاقة %(e)s وعلف خشن %(r)s على الأقل."
+msgstr "ለዚህ ዓላማ የሚያስፈልገው፦ ፕሮቲን %(p)s፣ ኃይል %(e)s፣ ቢያንስ %(r)s ሻካራ መኖ።"
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "البروتين ناقص: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s (ناقص %(gap)s)."
+msgstr "ፕሮቲን ጎድሎአል፦ ከመኖዎችዎ የሚደርሰው ከፍተኛው %(best)s ሲሆን ዒላማው %(target)s ነው (%(gap)s ያነሰ)።"
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "الطاقة ناقصة: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s (ناقص %(gap)s)، لأن العلف الخشن ياخذ جزء من الخلطة وطاقته قليلة."
+msgstr "ኃይል ጎድሎአል፦ ከመኖዎችዎ የሚደርሰው ከፍተኛው %(best)s ሲሆን ዒላማው %(target)s ነው (%(gap)s ያነሰ)፤ ሻካራ መኖ የድብልቁን ድርሻ ይወስዳል ኃይሉም ዝቅተኛ ነው።"
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "لو حققنا البروتين المطلوب تنزل الطاقة إلى %(best)s والمطلوب %(target)s (ناقص %(gap)s)، ولو رفعنا الطاقة أكثر يختل البروتين."
+msgstr "የፕሮቲኑን ዒላማ ካሟላን ኃይሉ ወደ %(best)s ይወርዳል፤ ዒላማው %(target)s ነው (%(gap)s ያነሰ)፤ ኃይልን ከዚህ በላይ ብናሳድግ ፕሮቲኑ ይዛባል።"
+
+#: app/feed/feed_service.py
+msgid "ما تقدر أصنافك تجمع البروتين والطاقة المطلوبين مع بعض."
+msgstr "መኖዎችዎ የፕሮቲኑንና የኃይሉን ዒላማ በአንድ ላይ ማሟላት አይችሉም።"
+
+#: app/feed/feed_service.py
+msgid "أضف حبوب عالية الطاقة مثل الذرة الصفراء."
+msgstr "እንደ ቢጫ በቆሎ ያለ ከፍተኛ ኃይል ያለው እህል ጨምሩ።"
+
+#: app/feed/feed_service.py
+msgid "أضف صنف عالي البروتين مثل كسب فول الصويا."
+msgstr "እንደ አኩሪ አተር ኬክ (ሶያ) ያለ ከፍተኛ ፕሮቲን ያለው መኖ ጨምሩ።"
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "بدّل %(names)s ببرسيم مجفف، فبروتينه وطاقته أعلى."
+msgstr "%(names)s ን በደረቀ አልፋልፋ ተኩ፤ ፕሮቲኑና ኃይሉ ከፍ ያለ ነው።"
+
+#: app/feed/feed_service.py
+#, python-format
+msgid "زد الكمية اليومية للرأس من %(now)s إلى %(more)s كجم: نعوّض نقص الطاقة بالكمية بدل النسبة."
+msgstr "በቀን የእያንዳንዱን እንስሳ መጠን ከ%(now)s ወደ %(more)s ኪሎ ያሳድጉ፤ የኃይሉን ጉድለት በመጠን ይተኩ።"
+
+#: app/feed/feed_service.py
+msgid "إذا تقبل نمو أبطأ، اختر غرض احتياجه أقل (مثل «عادي» أو «نمو الصغار»)."
+msgstr "ዝግተኛ እድገት ከተቀበሉ፣ ፍላጎቱ ዝቅተኛ የሆነ ዓላማ ይምረጡ (እንደ «መደበኛ» ወይም «የግልገሎች እድገት»)።"
+
+#: app/feed/feed_service.py
+msgid "اقتراحات:"
+msgstr "ጥቆማዎች፦"

@@ -60,8 +60,12 @@
   </form>
 </div>
 
+{% macro tips_list(items) %}{% if items %}
+<div class="notice"><b>{{ _('اقتراحات:') }}</b>
+  <ul style="margin:4px 0 0; padding-inline-start:20px;">{% for t in items %}<li>{{ t }}</li>{% endfor %}</ul>
+</div>{% endif %}{% endmacro %}
 {% if reason %}
-<div class="card" id="mix-result"><div class="notice">⚠️ {{ reason }}</div></div>
+<div class="card" id="mix-result"><div class="notice">⚠️ {{ reason }}</div>{{ tips_list(tips) }}</div>
 {% endif %}
 {% if skipped %}
 <div class="card"><div class="notice">{{ _('ما دخلت بالحساب لأن ما لها بروتين وطاقة مسجَّلة:') }} {{ skipped|join('، ') }}</div></div>
@@ -85,6 +89,7 @@
   {% for r in rejected.rows %}<span class="mix-suggested" data-id="{{ r.feed.id }}" data-percent="{{ r.percent }}" hidden></span>{% endfor %}
   {% else %}
   <div class="notice">{{ rejected.reason }}</div>
+  {{ tips_list(rejected.tips) }}
   {% endif %}
 </div>
 {% endif %}

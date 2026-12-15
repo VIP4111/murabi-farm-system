@@ -436,6 +436,7 @@ def my_mix():
     states = list(svc.PHYSIOLOGICAL_TARGETS.keys())
     result = None
     reason = None
+    tips = []
     skipped = []
     requirement = None
     rejected = None
@@ -506,6 +507,7 @@ def my_mix():
                 if mode == "economic":
                     solved = svc.economic_mix(requirement=requirement, feeds=selected, prices=prices)
                     shares, reason, skipped = solved.get("shares"), solved.get("reason"), solved["skipped"]
+                    tips = solved.get("tips", [])
                 elif all(v is None for v in percents.values()):
                     # ما كتب نسب — النظام يحطها (أقرب شي للتساوي ويحقق الاحتياج)
                     wanted = {f.id: 1 / len(selected) for f in selected}
@@ -521,7 +523,7 @@ def my_mix():
                         shares = [(f, solved["percents"][f.id] / 100) for f in selected if solved["percents"].get(f.id)]
                         auto_filled = True
                     else:
-                        reason = solved["reason"]
+                        reason, tips = solved["reason"], solved.get("tips", [])
                 else:
                     total = sum(v or 0 for v in percents.values())
                     problems = []
@@ -533,7 +535,7 @@ def my_mix():
                     if problems:
                         solved = svc.suggest_mix(requirement=requirement, feeds=selected, wanted={f.id: x for f, x in mine})
                         suggested = solved.get("percents")
-                        rejected = {"problems": problems, "reason": solved.get("reason"), "rows": [
+                        rejected = {"problems": problems, "reason": solved.get("reason"), "tips": solved.get("tips", []), "rows": [
                             {"feed": f, "mine": percents[f.id] or 0, "percent": suggested.get(f.id, 0),
                              "kg_per_head": round(suggested.get(f.id, 0) / 100 * requirement["daily_dry_matter_kg"], 3)}
                             for f in selected
@@ -548,7 +550,7 @@ def my_mix():
         feeds=feeds, saved_prices={f.id: svc.price_per_kg(f) for f in feeds},
         roughage_ids={f.id for f in feeds if svc.is_roughage(f)},
         states=states, state_labels=svc.STATE_LABELS_AR,
-        requirement=requirement, result=result, reason=reason, skipped=skipped,
+        requirement=requirement, result=result, reason=reason, tips=tips, skipped=skipped,
         rejected=rejected, auto_filled=auto_filled,
     )
 

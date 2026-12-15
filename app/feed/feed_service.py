@@ -530,7 +530,7 @@ def min_roughage_for(state: str) -> float:
 
 
 def _solve_fractions(feeds: list, cost: list, *, min_roughage: float,
-                     protein_target=None, energy_target=None):
+                     protein_target=None, energy_target=None, cap=None):
     """برمجة خطية على *حصص* الخلطة (مجموعها 1) مع حد أدنى للعلف الخشن."""
     from scipy.optimize import linprog
 
@@ -545,23 +545,65 @@ def _solve_fractions(feeds: list, cost: list, *, min_roughage: float,
     if energy_target is not None:
         A_ub.append([-f.energy_kcal_per_kg for f in feeds])
         b_ub.append(-energy_target)
-    cap = max(MIX_MAX_SINGLE, 1.0 / n)
+    if cap is None:
+        cap = max(MIX_MAX_SINGLE, 1.0 / n)
     return linprog(c=cost, A_ub=A_ub, b_ub=b_ub, A_eq=[[1.0] * n], b_eq=[1.0],
                    bounds=[(0, cap)] * n, method="highs")
 
 
-def _why_infeasible(requirement: dict, usable: list) -> str:
+def _infeasible_help(requirement: dict, usable: list, *, capped: bool) -> tuple[str, list[str]]:
+    """بند إضافي 220 — شرح وين النقص بالأرقام + عدة اقتراحات (مو اقتراح واحد)."""
     min_rough = min_roughage_for(requirement["state"])
-    p_target = requirement["target_protein_percent"]
-    e_target = requirement["target_energy_kcal_per_kg"]
-    best_p = _solve_fractions(usable, [-f.protein_percent for f in usable], min_roughage=min_rough)
-    best_e = _solve_fractions(usable, [-f.energy_kcal_per_kg for f in usable], min_roughage=min_rough)
-    if best_p.success and -best_p.fun < p_target - 1e-6:
-        return _("البروتين ناقص: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s. أضف صنف أعلى بروتين مثل كسب فول الصويا.",
-                 best=f"{-best_p.fun:.1f}%", target=f"{p_target:g}%")
-    if best_e.success and -best_e.fun < e_target - 1e-6:
-        return _("الطاقة ناقصة بأصنافك — أضف حبوب مثل الذرة أو الشعير.")
-    return _("ما تقدر أصنافك تجمع البروتين والطاقة المطلوبين مع بعض — أضف صنف ثاني.")
+    p_t = requirement["target_protein_percent"]
+    e_t = requirement["target_energy_kcal_per_kg"]
+    cap = None if capped else 1.0
+
+    def best(cost, **kw):
+        res = _solve_fractions(usable, cost, min_roughage=min_rough, cap=cap, **kw)
+        return -res.fun if res.success else None
+
+    max_p = best([-f.protein_percent for f in usable])
+    max_e = best([-f.energy_kcal_per_kg for f in usable])
+    energy_with_protein = best([-f.energy_kcal_per_kg for f in usable], protein_target=p_t)
+
+    intro = _("المطلوب لهذا الغرض: بروتين %(p)s وطاقة %(e)s وعلف خشن %(r)s على الأقل.",
+              p=f"{p_t:g}%", e=f"{e_t:g}", r=f"{min_rough * 100:.0f}%")
+    energy_gap = False
+    if max_p is not None and max_p < p_t - 1e-6:
+        core = _("البروتين ناقص: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s (ناقص %(gap)s).",
+                 best=f"{max_p:.1f}%", target=f"{p_t:g}%", gap=f"{p_t - max_p:.1f}%")
+        low_protein = True
+    else:
+        low_protein = False
+        eff = energy_with_protein if energy_with_protein is not None else max_e
+        if max_e is not None and max_e < e_t - 1e-6:
+            energy_gap = True
+            core = _("الطاقة ناقصة: أقصى ما توصله أصنافك %(best)s والمطلوب %(target)s (ناقص %(gap)s)، لأن العلف الخشن ياخذ جزء من الخلطة وطاقته قليلة.",
+                     best=f"{eff:.0f}", target=f"{e_t:g}", gap=f"{e_t - eff:.0f}")
+        elif energy_with_protein is not None and energy_with_protein < e_t - 1e-6:
+            energy_gap = True
+            core = _("لو حققنا البروتين المطلوب تنزل الطاقة إلى %(best)s والمطلوب %(target)s (ناقص %(gap)s)، ولو رفعنا الطاقة أكثر يختل البروتين.",
+                     best=f"{eff:.0f}", target=f"{e_t:g}", gap=f"{e_t - eff:.0f}")
+        else:
+            core = _("ما تقدر أصنافك تجمع البروتين والطاقة المطلوبين مع بعض.")
+
+    tips = []
+    if (energy_gap or not low_protein) and not any(f.energy_kcal_per_kg >= 3200 for f in usable):
+        tips.append(_("أضف حبوب عالية الطاقة مثل الذرة الصفراء."))
+    if not any(f.protein_percent >= 40 for f in usable):
+        tips.append(_("أضف صنف عالي البروتين مثل كسب فول الصويا."))
+    roughages = [f for f in usable if is_roughage(f)]
+    if roughages and max(f.energy_kcal_per_kg for f in roughages) < 2200:
+        tips.append(_("بدّل %(names)s ببرسيم مجفف، فبروتينه وطاقته أعلى.", names="، ".join(f.name for f in roughages)))
+    dmi = requirement.get("daily_dry_matter_kg") or 0
+    if energy_gap and dmi and eff:
+        factor = e_t / eff
+        if 1.01 < factor <= 1.30:
+            tips.append(_("زد الكمية اليومية للرأس من %(now)s إلى %(more)s كجم: نعوّض نقص الطاقة بالكمية بدل النسبة.",
+                          now=f"{dmi:.2f}", more=f"{dmi * factor:.2f}"))
+    if requirement["state"] != "maintenance":
+        tips.append(_("إذا تقبل نمو أبطأ، اختر غرض احتياجه أقل (مثل «عادي» أو «نمو الصغار»)."))
+    return f"{intro} {core}", tips
 
 
 def _no_roughage_reason() -> str:
@@ -586,7 +628,8 @@ def economic_mix(*, requirement: dict, feeds: list, prices: dict) -> dict:
     )
     if res.success:
         return {"shares": [(f, x) for f, x in zip(usable, res.x) if x > 0.0005], "skipped": skipped}
-    return {"reason": _why_infeasible(requirement, usable), "skipped": skipped}
+    reason, tips = _infeasible_help(requirement, usable, capped=True)
+    return {"reason": reason, "tips": tips, "skipped": skipped}
 
 
 def check_mix(*, requirement: dict, shares: list) -> list[str]:
@@ -651,7 +694,8 @@ def suggest_mix(*, requirement: dict, feeds: list, wanted: dict, max_protein: fl
     res = linprog(c=cost, A_ub=A_ub, b_ub=b_ub, A_eq=[[1.0] * n + zeros], b_eq=[1.0],
                   bounds=[(0, 1)] * (2 * n), method="highs")
     if not res.success:
-        return {"reason": _why_infeasible(requirement, usable)}
+        reason, tips = _infeasible_help(requirement, usable, capped=False)
+        return {"reason": reason, "tips": tips}
 
     percents = {f.id: round(float(x) * 100, 1) for f, x in zip(usable, res.x[:n])}
     biggest = max(percents, key=percents.get)
