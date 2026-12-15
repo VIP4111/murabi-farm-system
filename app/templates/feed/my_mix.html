@@ -2,6 +2,17 @@
 {% block content %}
 {% set mode = request.form.get('mode', 'economic') %}
 {% set chosen = request.form.getlist('feed_ids') %}
+{% macro price_inputs(f) %}
+{% set unit = request.form.get('unit_' ~ f.id, 'kg') %}
+<span style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; flex:1; min-width:200px;">
+  <input name="price_{{ f.id }}" type="number" min="0" step="0.001" inputmode="decimal" placeholder="{{ _('السعر') }}" value="{{ request.form.get('price_' ~ f.id, '') }}" style="flex:1; min-width:90px; margin:0;">
+  <select name="unit_{{ f.id }}" class="price-unit" style="width:auto; margin:0;">
+    <option value="kg" {{ 'selected' if unit != 'bag' }}>{{ _('لكل كيلو') }}</option>
+    <option value="bag" {{ 'selected' if unit == 'bag' }}>{{ _('لكل كيس') }}</option>
+  </select>
+  <input class="price-bagkg" name="bagkg_{{ f.id }}" type="number" min="0" step="0.01" inputmode="decimal" placeholder="{{ _('كم كيلو بالكيس؟') }}" value="{{ request.form.get('bagkg_' ~ f.id, '') }}" style="flex:1; min-width:110px; margin:0;" {{ 'hidden' if unit != 'bag' }}>
+</span>
+{% endmacro %}
 <div class="card">
   <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
     <h2>🥣 {{ _('خلطتي (عليقة القطيع)') }}</h2>
@@ -46,9 +57,13 @@
         <small style="color:var(--muted);">{{ _('البروتين') }}%: {{ f.protein_percent if f.protein_percent is not none else '—' }}</small>
         {% endif %}
         {% if saved_prices[f.id] is none %}
-        <input name="price_{{ f.id }}" type="number" min="0" step="0.001" inputmode="decimal" placeholder="{{ _('سعر الكيلو (غير مسجّل)') }}" value="{{ request.form.get('price_' ~ f.id, '') }}" style="flex:1; min-width:140px; margin:0;">
+        {{ price_inputs(f) }}
         {% else %}
         <small style="color:var(--muted);">{{ _('سعر الكيلو') }}: {{ saved_prices[f.id]|round(3) }}</small>
+        <details style="flex-basis:100%;" {{ 'open' if request.form.get('price_' ~ f.id) }}>
+          <summary style="font-size:13px; color:var(--muted); cursor:pointer;">{{ _('غيّر السعر') }}</summary>
+          {{ price_inputs(f) }}
+        </details>
         {% endif %}
         <input class="mix-manual" name="percent_{{ f.id }}" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="{{ _('نسبته من الخلطة') }}" value="{{ request.form.get('percent_' ~ f.id, '') }}" style="flex:1; min-width:120px; margin:0;">
       </div>
@@ -144,6 +159,11 @@
       if (input) input.value = s.dataset.percent;
     });
     mode.form.requestSubmit();
+  });
+  document.querySelectorAll('.price-unit').forEach(function (sel) {
+    function syncUnit() { sel.parentNode.querySelector('.price-bagkg').hidden = sel.value !== 'bag'; }
+    sel.addEventListener('change', syncUnit);
+    syncUnit();
   });
   var result = document.getElementById('mix-result');
   if (result) result.scrollIntoView();

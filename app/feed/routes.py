@@ -455,10 +455,23 @@ def my_mix():
             if not 5 <= weight <= 150:
                 raise OverflowError("weight")
             typed_prices = {f.id: _positive_number(request.form.get(f"price_{f.id}")) for f in selected}
+            # بند إضافي 221 — السعر بالكيلو أو بالكيس (ونعرف كم كيلو بالكيس)
+            bag_kg = {f.id: _positive_number(request.form.get(f"bagkg_{f.id}")) for f in selected}
+            by_bag = {f.id for f in selected if request.form.get(f"unit_{f.id}") == "bag"}
+            no_weight = [f.name for f in selected if f.id in by_bag and typed_prices[f.id] is not None and not bag_kg[f.id]]
+            if no_weight:
+                raise LookupError("bag")
+            typed_kg_price = {
+                f.id: (typed_prices[f.id] / bag_kg[f.id] if f.id in by_bag else typed_prices[f.id])
+                if typed_prices[f.id] is not None else None
+                for f in selected
+            }
             percents = {f.id: _positive_number(request.form.get(f"percent_{f.id}"), allow_zero=True) for f in selected}
             proteins = {f.id: _positive_number(request.form.get(f"protein_{f.id}"), allow_zero=True) for f in selected}
             if any(v is not None and v > 100 for v in proteins.values()):
                 raise ValueError("protein")
+        except LookupError:
+            reason = _("اكتب كم كيلو بالكيس لـ: %(names)s", names="، ".join(no_weight))
         except OverflowError:
             reason = _("وزن الرأس الواحد لازم يكون بين 5 و150 كيلو — لا تكتب وزن القطيع كله.")
         except ValueError:
@@ -471,17 +484,21 @@ def my_mix():
                 saved = []
                 for f in selected:
                     prices[f.id] = svc.price_per_kg(f)
-                    typed = typed_prices[f.id]
-                    if prices[f.id] is None and typed is not None:
+                    typed = typed_kg_price[f.id]  # سعر الكيلو اللي كتبته (محوَّل من الكيس لو اخترت كيس)
+                    if typed is not None:
                         prices[f.id] = typed
+                        # الصنف وحدته كيس/ربطة وما نعرف وزنها: نحفظ وزن الكيس اللي كتبته
+                        if not svc.kg_per_unit(f) and f.id in by_bag and bag_kg[f.id]:
+                            f.unit_weight_kg = bag_kg[f.id]
                         unit_kg = svc.kg_per_unit(f)
-                        # ما نكتب فوق سعر مسجَّل، ولا نحفظ لو ما نعرف وزن الوحدة
-                        if f.unit_price is None and unit_kg and current_user.has_permission("feed.manage"):
-                            f.unit_price = round(typed * unit_kg, 3)
+                        new_price = round(typed * unit_kg, 3) if unit_kg else None
+                        # الوحدة والمخزون ما نغيّرهم أبداً — بس سعر الوحدة
+                        if new_price is not None and new_price != f.unit_price and current_user.has_permission("feed.manage"):
                             db.session.add(AuditLog(
                                 actor_user_id=current_user.id, action="feed.price_set",
-                                entity_type="Feed", entity_id=f.id, details=f"{f.name}: {f.unit_price}",
+                                entity_type="Feed", entity_id=f.id, details=f"{f.name}: {f.unit_price} -> {new_price}",
                             ))
+                            f.unit_price = new_price
                             saved.append(f.name)
                 # تعديل البروتين من نفس الشاشة (بند إضافي 219)
                 changed = []

@@ -91,10 +91,13 @@ def test_typed_price_is_saved_for_item_without_price(logged_in_client, feeds):
     assert Feed.query.get(fid).unit_price == 1.25
 
 
-def test_typed_price_never_overwrites_a_saved_price(logged_in_client, feeds):
+def test_blank_price_keeps_saved_price_and_typed_price_changes_it(logged_in_client, feeds):
+    # بند إضافي 221: السعر المسجَّل ما ينكتب فوقه إلا لو كتبت سعراً جديداً بنفسك
     fid = feeds["barley"].id
-    _post(logged_in_client, feeds.values(), **{f"price_{fid}": "9"})
+    _post(logged_in_client, feeds.values(), **{f"price_{fid}": ""})
     assert Feed.query.get(fid).unit_price == 1.0
+    _post(logged_in_client, feeds.values(), **{f"price_{fid}": "9"})
+    assert Feed.query.get(fid).unit_price == 9.0
 
 
 def test_economic_mode_asks_for_missing_price(logged_in_client, feeds):
