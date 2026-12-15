@@ -479,6 +479,10 @@ MIX_MIN_ROUGHAGE_BY_STATE = {
 }
 MIX_MAX_PROTEIN = 20.0  # فوقه زيادة بروتين (مثلاً كسب صويا كثير)
 MIX_MAX_SINGLE = 0.60
+# بند إضافي 222 — لو النسب وحدها ما توصل البروتين/الطاقة، النظام يزيد الكمية
+# اليومية للرأس (مو النسب) لين تكفي، بحد أعلى آمن:
+MIX_MAX_INTAKE_PERCENT_BW = 4.5   # أكثر شي ياكله الرأس: 4.5% من وزنه جاف
+MIX_MAX_QUANTITY_FACTOR = 1.30    # وما نزيد عن +30% من الكمية العادية
 ROUGHAGE_CATEGORIES = {"دريس", "تبن", "سيلاج"}
 
 
@@ -595,22 +599,70 @@ def _infeasible_help(requirement: dict, usable: list, *, capped: bool) -> tuple[
     roughages = [f for f in usable if is_roughage(f)]
     if roughages and max(f.energy_kcal_per_kg for f in roughages) < 2200:
         tips.append(_("بدّل %(names)s ببرسيم مجفف، فبروتينه وطاقته أعلى.", names="، ".join(f.name for f in roughages)))
+    top = max_quantity_factor(requirement)
     dmi = requirement.get("daily_dry_matter_kg") or 0
-    if energy_gap and dmi and eff:
-        factor = e_t / eff
-        if 1.01 < factor <= 1.30:
-            tips.append(_("زد الكمية اليومية للرأس من %(now)s إلى %(more)s كجم: نعوّض نقص الطاقة بالكمية بدل النسبة.",
-                          now=f"{dmi:.2f}", more=f"{dmi * factor:.2f}"))
+    if energy_gap and top > 1.001 and dmi:
+        core += " " + _("وحتى بزيادة الكمية اليومية للرأس إلى %(max)s كجم (أقصى حد آمن) ما تكفي.", max=f"{dmi * top:.2f}")
     if requirement["state"] != "maintenance":
         tips.append(_("إذا تقبل نمو أبطأ، اختر غرض احتياجه أقل (مثل «عادي» أو «نمو الصغار»)."))
     return f"{intro} {core}", tips
+
+
+def max_quantity_factor(requirement: dict) -> float:
+    """أقصى مضاعف للكمية اليومية (1.0 = ما فيه زيادة). يحتاج requirement['weight_kg']."""
+    weight = requirement.get("weight_kg")
+    base = requirement.get("daily_dry_matter_kg") or 0
+    if not weight or not base:
+        return 1.0
+    return max(1.0, min(MIX_MAX_QUANTITY_FACTOR, MIX_MAX_INTAKE_PERCENT_BW / 100 * weight / base))
+
+
+def solve_with_quantity(requirement: dict, solve, cost_per_kg=None) -> dict:
+    """يجرّب الكمية العادية ثم يزيدها بخطوات 2% لين الحد الآمن. `solve(factor)` ترجع
+    نتيجة فيها "reason" لو فشلت. بدون `cost_per_kg`: أول كمية تنحل (أقل زيادة).
+    مع `cost_per_kg(result)` (سعر كيلو الخلطة): نختار الأرخص *بالمجموع* (الكمية × سعر الكيلو).
+    لو فشل كل شي: نرجع شرح الكمية العادية (الأصدق)."""
+    top = max_quantity_factor(requirement)
+    first, best, best_cost = None, None, None
+    step = 0
+    while True:
+        factor = 1.0 + 0.02 * step
+        if factor > top + 1e-9:
+            break
+        result = solve(factor)
+        if "reason" in result:
+            first = first or result
+        else:
+            result["factor"] = round(factor, 2)
+            if cost_per_kg is None:
+                return result
+            total = factor * cost_per_kg(result)
+            if best is None or total < best_cost - 1e-9:
+                best, best_cost = result, total
+        step += 1
+    return best or first
+
+
+def needed_factor(requirement: dict, shares: list) -> float:
+    """مضاعف الكمية اللي يعوّض نقص البروتين/الطاقة بنسب المستخدم (1.0 لو ما يكفي الحد الآمن)."""
+    import math
+    if any(not _has_nutrition(f) for f, _share in shares):
+        return 1.0
+    protein = sum(share * f.protein_percent for f, share in shares)
+    energy = sum(share * f.energy_kcal_per_kg for f, share in shares)
+    need = max(1.0,
+               requirement["target_protein_percent"] / protein if protein else 1.0,
+               requirement["target_energy_kcal_per_kg"] / energy if energy else 1.0)
+    if need > max_quantity_factor(requirement) + 1e-9:
+        return 1.0
+    return math.ceil(need * 100 - 1e-9) / 100
 
 
 def _no_roughage_reason() -> str:
     return _("علّم على صنف علف خشن واحد على الأقل (برسيم أو تبن) وعنده بروتين وطاقة مسجَّلة.")
 
 
-def economic_mix(*, requirement: dict, feeds: list, prices: dict) -> dict:
+def economic_mix(*, requirement: dict, feeds: list, prices: dict, factor: float = 1.0) -> dict:
     """أرخص حصص تحقق البروتين والطاقة والحد الأدنى للخشن من الأصناف المختارة فقط.
     `prices` = {feed.id: سعر الكيلو}. ترجع {"shares": [(feed, حصة)]} أو {"reason": ...}."""
     usable = [f for f in feeds if _has_nutrition(f)]
@@ -623,8 +675,8 @@ def economic_mix(*, requirement: dict, feeds: list, prices: dict) -> dict:
 
     res = _solve_fractions(
         usable, [prices[f.id] for f in usable], min_roughage=min_roughage_for(requirement["state"]),
-        protein_target=requirement["target_protein_percent"],
-        energy_target=requirement["target_energy_kcal_per_kg"],
+        protein_target=requirement["target_protein_percent"] / factor,
+        energy_target=requirement["target_energy_kcal_per_kg"] / factor,
     )
     if res.success:
         return {"shares": [(f, x) for f, x in zip(usable, res.x) if x > 0.0005], "skipped": skipped}
@@ -632,7 +684,7 @@ def economic_mix(*, requirement: dict, feeds: list, prices: dict) -> dict:
     return {"reason": reason, "tips": tips, "skipped": skipped}
 
 
-def check_mix(*, requirement: dict, shares: list) -> list[str]:
+def check_mix(*, requirement: dict, shares: list, factor: float = 1.0) -> list[str]:
     """أسباب رفض خلطة المستخدم (بند إضافي 216). قائمة فاضية = مقبولة."""
     missing = [f.name for f, _share in shares if not _has_nutrition(f)]
     if missing:
@@ -645,19 +697,20 @@ def check_mix(*, requirement: dict, shares: list) -> list[str]:
     if roughage < min_rough - 0.001:
         problems.append(_("الحبوب والمركّز زايدة: العلف الخشن %(now)s وأقل شي %(min)s.",
                           now=f"{roughage * 100:.0f}%", min=f"{min_rough * 100:.0f}%"))
-    if protein < requirement["target_protein_percent"] - 0.05:
+    if protein < requirement["target_protein_percent"] / factor - 0.05:
         problems.append(_("البروتين ناقص: %(now)s والمطلوب %(target)s.",
                           now=f"{protein:.1f}%", target=f"{requirement['target_protein_percent']:g}%"))
     if protein > MIX_MAX_PROTEIN + 0.05:
         problems.append(_("البروتين زايد: %(now)s وأعلى شي %(max)s.",
                           now=f"{protein:.1f}%", max=f"{MIX_MAX_PROTEIN:g}%"))
-    if energy < requirement["target_energy_kcal_per_kg"] - 0.5:
+    if energy < requirement["target_energy_kcal_per_kg"] / factor - 0.5:
         problems.append(_("الطاقة ناقصة: %(now)s والمطلوب %(target)s.",
                           now=f"{energy:.0f}", target=f"{requirement['target_energy_kcal_per_kg']:g}"))
     return problems
 
 
-def suggest_mix(*, requirement: dict, feeds: list, wanted: dict, max_protein: float = MIX_MAX_PROTEIN) -> dict:
+def suggest_mix(*, requirement: dict, feeds: list, wanted: dict, max_protein: float = MIX_MAX_PROTEIN,
+                factor: float = 1.0) -> dict:
     """أقرب نسب *صحيحة* لرغبة المستخدم `wanted` = {feed.id: حصة} — أقل تغيير
     ممكن يخليها تشبّع وتعطي البروتين والطاقة. ترجع {"percents": {id: نسبة}}
     (مجموعها 100) أو {"reason": ...}."""
@@ -685,11 +738,11 @@ def suggest_mix(*, requirement: dict, feeds: list, wanted: dict, max_protein: fl
     A_ub.append([-1.0 if is_roughage(f) else 0.0 for f in usable] + zeros)
     b_ub.append(-(min_roughage_for(requirement["state"]) + 0.002))
     A_ub.append([-f.protein_percent for f in usable] + zeros)
-    b_ub.append(-(requirement["target_protein_percent"] + 0.05))
+    b_ub.append(-(requirement["target_protein_percent"] / factor + 0.05))
     A_ub.append([f.protein_percent for f in usable] + zeros)
     b_ub.append(max_protein - 0.05)
     A_ub.append([-f.energy_kcal_per_kg for f in usable] + zeros)
-    b_ub.append(-(requirement["target_energy_kcal_per_kg"] + 2))
+    b_ub.append(-(requirement["target_energy_kcal_per_kg"] / factor + 2))
 
     res = linprog(c=cost, A_ub=A_ub, b_ub=b_ub, A_eq=[[1.0] * n + zeros], b_eq=[1.0],
                   bounds=[(0, 1)] * (2 * n), method="highs")
@@ -703,17 +756,22 @@ def suggest_mix(*, requirement: dict, feeds: list, wanted: dict, max_protein: fl
     return {"percents": percents}
 
 
-def group_mix_result(*, requirement: dict, shares: list, prices: dict, heads: int) -> dict:
-    """من حصص الخلطة: كمية كل صنف للرأس وللقطيع باليوم، التكلفة، وهل تكفي الغرض."""
-    dmi = requirement["daily_dry_matter_kg"]
+def group_mix_result(*, requirement: dict, shares: list, prices: dict, heads: int, factor: float = 1.0) -> dict:
+    """من حصص الخلطة: كمية كل صنف للرأس وللقطيع (باليوم والوجبة والشهر)، التكلفة،
+    وهل تكفي الغرض. `factor` = مضاعف الكمية اللي زادها النظام (بند 222)."""
+    base = requirement["daily_dry_matter_kg"]
+    dmi = base * factor
     rows = []
     for feed, share in shares:
         per_head = share * dmi
         price = prices.get(feed.id)
+        cost_day = None if price is None else round(per_head * heads * price, 2)
         rows.append({
             "feed": feed, "percent": round(share * 100, 1),
             "kg_per_head": round(per_head, 3), "kg_total": round(per_head * heads, 2),
-            "cost_total": None if price is None else round(per_head * heads * price, 2),
+            "kg_meal": round(per_head * heads / 2, 2), "kg_month": round(per_head * heads * 30, 1),
+            "cost_total": cost_day,
+            "cost_month": None if price is None else round(per_head * heads * price * 30, 2),
         })
     rows.sort(key=lambda r: -r["percent"])
 
@@ -725,16 +783,24 @@ def group_mix_result(*, requirement: dict, shares: list, prices: dict, heads: in
         protein = sum(share * f.protein_percent for f, share in shares)
         energy = sum(share * f.energy_kcal_per_kg for f, share in shares)
     roughage = sum(share for f, share in shares if is_roughage(f))
+    p_t = requirement["target_protein_percent"]
+    e_t = requirement["target_energy_kcal_per_kg"]
 
     return {
-        "rows": rows, "heads": heads,
+        "rows": rows, "heads": heads, "factor": round(factor, 2), "base_kg_per_head": round(base, 3),
         "kg_per_head": round(dmi, 3), "kg_total": round(dmi * heads, 2),
+        "kg_meal": round(dmi * heads / 2, 2), "kg_month": round(dmi * heads * 30, 1),
         "cost_per_head": None if cost_per_head is None else round(cost_per_head, 2),
         "cost_total": None if cost_per_head is None else round(cost_per_head * heads, 2),
+        "cost_month": None if cost_per_head is None else round(cost_per_head * heads * 30, 2),
         "protein": None if protein is None else round(protein, 1),
         "energy": None if energy is None else round(energy),
-        "protein_ok": None if protein is None else protein >= requirement["target_protein_percent"] - 0.05,
-        "energy_ok": None if energy is None else energy >= requirement["target_energy_kcal_per_kg"] - 0.5,
+        "protein_g_head": None if protein is None else round(protein / 100 * dmi * 1000),
+        "need_protein_g_head": round(p_t / 100 * base * 1000),
+        "energy_kcal_head": None if energy is None else round(energy * dmi),
+        "need_energy_kcal_head": round(e_t * base),
+        "protein_ok": None if protein is None else protein >= p_t / factor - 0.05,
+        "energy_ok": None if energy is None else energy >= e_t / factor - 0.5,
         "roughage_percent": round(roughage * 100),
         "roughage_ok": roughage >= min_roughage_for(requirement["state"]) - 0.001,
         "high_copper": [f.name for f, _share in shares if f.contains_high_copper],

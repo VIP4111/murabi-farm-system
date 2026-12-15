@@ -113,23 +113,29 @@
 <div class="card" id="mix-result">
   <h3 style="font-size:15px;">{{ _('الخلطة في اليوم') }}</h3>
   {% if auto_filled %}<div class="notice">✅ {{ _('النظام حط لك النسب المناسبة.') }}</div>{% endif %}
+  {% if result.factor > 1 %}
+  <div class="notice">📈 {{ _('زدنا الكمية اليومية للرأس من %(base)s إلى %(now)s كجم، لأن النسب وحدها ما توصل البروتين والطاقة المطلوبين — بهالكمية الرأس ياخذ احتياجه كامل.', base=result.base_kg_per_head, now=result.kg_per_head) }}</div>
+  {% endif %}
   <p style="font-size:16px;">{{ _('الرأس الواحد ياكل في اليوم') }}: <b>{{ result.kg_per_head }} {{ _('كجم') }}</b><br>
     {{ _('كل الرؤوس') }} ({{ result.heads }}): <b>{{ result.kg_total }} {{ _('كجم') }}</b></p>
   <div class="table-scroll">
   <table class="compact-table">
-    <tr><th>{{ _('الصنف') }}</th><th>{{ _('النسبة') }}</th><th>{{ _('للرأس (كجم)') }}</th><th>{{ _('لكل الرؤوس (كجم)') }}</th><th>{{ _('التكلفة') }}</th></tr>
+    <tr><th>{{ _('الصنف') }}</th><th>{{ _('النسبة') }}</th><th>{{ _('للرأس (كجم)') }}</th><th>{{ _('لكل الرؤوس (كجم)') }}</th><th>{{ _('لكل وجبة (كجم)') }}</th><th>{{ _('في الشهر (كجم)') }}</th><th>{{ _('التكلفة في اليوم') }}</th><th>{{ _('تكلفة الشهر') }}</th></tr>
     {% for r in result.rows %}
-    <tr><td>{{ r.feed.name }}</td><td>{{ r.percent }}%</td><td>{{ r.kg_per_head }}</td><td>{{ r.kg_total }}</td><td>{{ r.cost_total if r.cost_total is not none else '—' }}</td></tr>
+    <tr><td>{{ r.feed.name }}</td><td>{{ r.percent }}%</td><td>{{ r.kg_per_head }}</td><td>{{ r.kg_total }}</td><td>{{ r.kg_meal }}</td><td>{{ r.kg_month }}</td><td>{{ r.cost_total if r.cost_total is not none else '—' }}</td><td>{{ r.cost_month if r.cost_month is not none else '—' }}</td></tr>
     {% endfor %}
-    <tr style="font-weight:700;"><td>{{ _('المجموع') }}</td><td>100%</td><td>{{ result.kg_per_head }}</td><td>{{ result.kg_total }}</td><td>{{ result.cost_total if result.cost_total is not none else '—' }}</td></tr>
+    <tr style="font-weight:700;"><td>{{ _('المجموع') }}</td><td>100%</td><td>{{ result.kg_per_head }}</td><td>{{ result.kg_total }}</td><td>{{ result.kg_meal }}</td><td>{{ result.kg_month }}</td><td>{{ result.cost_total if result.cost_total is not none else '—' }}</td><td>{{ result.cost_month if result.cost_month is not none else '—' }}</td></tr>
   </table>
   </div>
+  <p style="font-size:12px; color:var(--muted);">{{ _('الوجبة = نصف الكمية اليومية (وجبتين في اليوم)، والشهر = 30 يوم.') }}</p>
   {% if result.cost_per_head is not none %}
   <p>{{ _('تكلفة الرأس في اليوم') }}: <b>{{ result.cost_per_head }}</b></p>
   {% endif %}
 
-  <p>{{ _('البروتين') }}: <b>{{ result.protein }}%</b> ({{ _('المطلوب') }} {{ requirement.target_protein_percent }}%) ✅</p>
-  <p>{{ _('الطاقة') }}: <b>{{ result.energy }}</b> ({{ _('المطلوب') }} {{ requirement.target_energy_kcal_per_kg }}) ✅</p>
+  <p>{{ _('البروتين') }}: <b>{{ result.protein }}%</b> {% if result.factor > 1 %}({{ _('تكفي مع الكمية الزايدة') }}){% else %}({{ _('المطلوب') }} {{ requirement.target_protein_percent }}%){% endif %} ✅</p>
+  <p>{{ _('الطاقة') }}: <b>{{ result.energy }}</b> {% if result.factor > 1 %}({{ _('تكفي مع الكمية الزايدة') }}){% else %}({{ _('المطلوب') }} {{ requirement.target_energy_kcal_per_kg }}){% endif %} ✅</p>
+  <p>{{ _('البروتين للرأس في اليوم') }}: <b>{{ result.protein_g_head }}</b> {{ _('جرام') }} ({{ _('المطلوب') }} {{ result.need_protein_g_head }})</p>
+  <p>{{ _('الطاقة للرأس في اليوم') }}: <b>{{ result.energy_kcal_head }}</b> {{ _('ك.كالوري') }} ({{ _('المطلوب') }} {{ result.need_energy_kcal_head }})</p>
   <p>{{ _('العلف الخشن') }}: <b>{{ result.roughage_percent }}%</b> ✅</p>
   {% if result.high_copper %}
   <div class="notice">⚠️ {{ _('صنف فيه نحاس عالي (خطر على الغنم):') }} {{ result.high_copper|join('، ') }}</div>

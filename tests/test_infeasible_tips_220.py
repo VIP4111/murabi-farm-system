@@ -21,7 +21,7 @@ def test_fattening_with_rhodes_explains_numbers_and_gives_several_tips(app):
     assert "2750" in result["reason"]  # المطلوب مكتوب بالأرقام
     tips = " | ".join(result["tips"])
     assert len(result["tips"]) >= 3
-    assert "الذرة" in tips and "برسيم" in tips and "زد الكمية" in tips
+    assert "الذرة" in tips and "برسيم" in tips and "اختر غرض" in tips
 
 
 def test_protein_short_gives_protein_tips(app):
@@ -33,12 +33,13 @@ def test_protein_short_gives_protein_tips(app):
 
 
 def test_screen_shows_explanation_and_suggestions(logged_in_client, app):
-    feeds = _farmer_feeds()
+    # تبن + شعير: حتى بزيادة الكمية البروتين ما يكفي — الشرح والاقتراحات تظهر
+    feeds = [_f("تبن", 3.5, 1554, "roughage"), _f("شعير", 11.5, 2988, "concentrate")]
     html = logged_in_client.post("/feed/my-mix", data={
         "heads": "10", "weight": "40", "state": "fattening", "mode": "manual",
         "feed_ids": [str(f.id) for f in feeds],
     }).data.decode()
-    assert "اقتراحات:" in html and html.count("<li>") >= 3 and "المطلوب لهذا الغرض" in html
+    assert "اقتراحات:" in html and html.count("<li>") >= 2 and "المطلوب لهذا الغرض" in html
 
 
 def test_alfalfa_without_soy_is_told_to_add_soy_not_alfalfa(app):

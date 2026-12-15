@@ -437,6 +437,7 @@ def my_mix():
     result = None
     reason = None
     tips = []
+    factor = 1.0  # مضاعف الكمية اللي يزيدها النظام (بند إضافي 222)
     skipped = []
     requirement = None
     rejected = None
@@ -520,23 +521,31 @@ def my_mix():
                     flash(_("تم حفظ البروتين: %(names)s", names="، ".join(changed)), "success")
 
                 requirement = svc.daily_requirement(weight_kg=weight, state=state)
+                requirement["weight_kg"] = weight  # عشان حد الكمية الآمن
                 shares = None
                 if mode == "economic":
-                    solved = svc.economic_mix(requirement=requirement, feeds=selected, prices=prices)
+                    solved = svc.solve_with_quantity(
+                        requirement,
+                        lambda f: svc.economic_mix(requirement=requirement, feeds=selected, prices=prices, factor=f),
+                        cost_per_kg=lambda res: sum(share * prices[feed.id] for feed, share in res["shares"]),
+                    )
                     shares, reason, skipped = solved.get("shares"), solved.get("reason"), solved["skipped"]
-                    tips = solved.get("tips", [])
+                    tips, factor = solved.get("tips", []), solved.get("factor", 1.0)
                 elif all(v is None for v in percents.values()):
                     # ما كتب نسب — النظام يحطها (أقرب شي للتساوي ويحقق الاحتياج)
                     wanted = {f.id: 1 / len(selected) for f in selected}
                     # بند إضافي 219 — بدون نسب منك: نخلي البروتين قريب من المطلوب
                     # (الزيادة صويا على الفاضي)، ولو ما ضبطت نرجع للحد الأعلى.
-                    solved = svc.suggest_mix(
-                        requirement=requirement, feeds=selected, wanted=wanted,
-                        max_protein=requirement["target_protein_percent"] + 1,
-                    )
+                    # نجرّب كل الكميات بنسب "رشيقة" (بروتين قريب من المطلوب) أولاً،
+                    # وبعدها بدون هالقيد لو ما انحلّت.
+                    solved = svc.solve_with_quantity(requirement, lambda f: svc.suggest_mix(
+                        requirement=requirement, feeds=selected, wanted=wanted, factor=f,
+                        max_protein=requirement["target_protein_percent"] / f + 1))
                     if "reason" in solved:
-                        solved = svc.suggest_mix(requirement=requirement, feeds=selected, wanted=wanted)
+                        solved = svc.solve_with_quantity(requirement, lambda f: svc.suggest_mix(
+                            requirement=requirement, feeds=selected, wanted=wanted, factor=f))
                     if "percents" in solved:
+                        factor = solved.get("factor", 1.0)
                         shares = [(f, solved["percents"][f.id] / 100) for f in selected if solved["percents"].get(f.id)]
                         auto_filled = True
                     else:
@@ -548,19 +557,24 @@ def my_mix():
                         problems.append(_("مجموع النسب لازم يكون 100 — مجموعها الحين %(total)s.", total=f"{total:g}"))
                     mine = [(f, percents[f.id] / total) for f in selected if percents[f.id]] if total else []
                     if mine:
-                        problems += svc.check_mix(requirement=requirement, shares=mine)
+                        factor = svc.needed_factor(requirement, mine)  # نعوّض النقص بالكمية لو يكفي
+                        problems += svc.check_mix(requirement=requirement, shares=mine, factor=factor)
                     if problems:
-                        solved = svc.suggest_mix(requirement=requirement, feeds=selected, wanted={f.id: x for f, x in mine})
+                        factor = 1.0
+                        wanted_mine = {f.id: x for f, x in mine}
+                        solved = svc.solve_with_quantity(requirement, lambda f: svc.suggest_mix(
+                            requirement=requirement, feeds=selected, wanted=wanted_mine, factor=f))
                         suggested = solved.get("percents")
+                        suggested_factor = solved.get("factor", 1.0)
                         rejected = {"problems": problems, "reason": solved.get("reason"), "tips": solved.get("tips", []), "rows": [
                             {"feed": f, "mine": percents[f.id] or 0, "percent": suggested.get(f.id, 0),
-                             "kg_per_head": round(suggested.get(f.id, 0) / 100 * requirement["daily_dry_matter_kg"], 3)}
+                             "kg_per_head": round(suggested.get(f.id, 0) / 100 * requirement["daily_dry_matter_kg"] * suggested_factor, 3)}
                             for f in selected
                         ] if suggested else []}
                     else:
                         shares = mine
                 if shares:
-                    result = svc.group_mix_result(requirement=requirement, shares=shares, prices=prices, heads=heads)
+                    result = svc.group_mix_result(requirement=requirement, shares=shares, prices=prices, heads=heads, factor=factor)
 
     return render_template(
         "feed/my_mix.html",
