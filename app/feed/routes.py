@@ -437,6 +437,7 @@ def my_mix():
     result = None
     reason = None
     tips = []
+    excluded = []
     factor = 1.0  # مضاعف الكمية اللي يزيدها النظام (بند إضافي 222)
     skipped = []
     requirement = None
@@ -575,6 +576,9 @@ def my_mix():
                         shares = mine
                 if shares:
                     result = svc.group_mix_result(requirement=requirement, shares=shares, prices=prices, heads=heads, factor=factor)
+                    excluded = svc.explain_exclusions(
+                        requirement=requirement, selected=selected, shares=shares, prices=prices, factor=factor,
+                        mode="economic" if mode == "economic" else ("auto" if auto_filled else "percents"))
 
     return render_template(
         "feed/my_mix.html",
@@ -582,7 +586,7 @@ def my_mix():
         roughage_ids={f.id for f in feeds if svc.is_roughage(f)},
         states=states, state_labels=svc.STATE_LABELS_AR,
         requirement=requirement, result=result, reason=reason, tips=tips, skipped=skipped,
-        rejected=rejected, auto_filled=auto_filled,
+        rejected=rejected, auto_filled=auto_filled, excluded=excluded,
     )
 
 

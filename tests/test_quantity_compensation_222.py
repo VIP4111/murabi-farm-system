@@ -78,7 +78,7 @@ def test_beyond_safe_limit_still_explains(logged_in_client, app):
 def test_factor_is_capped_at_safe_intake(app):
     req = svc.daily_requirement(weight_kg=40, state="lactation")
     req["weight_kg"] = 40
-    assert svc.max_quantity_factor(req) <= 1.30
+    assert svc.max_quantity_factor(req) <= 1.15
     assert req["daily_dry_matter_kg"] * svc.max_quantity_factor(req) <= 40 * 0.045 + 1e-6
 
 

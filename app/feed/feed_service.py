@@ -482,7 +482,7 @@ MIX_MAX_SINGLE = 0.60
 # بند إضافي 222 — لو النسب وحدها ما توصل البروتين/الطاقة، النظام يزيد الكمية
 # اليومية للرأس (مو النسب) لين تكفي، بحد أعلى آمن:
 MIX_MAX_INTAKE_PERCENT_BW = 4.5   # أكثر شي ياكله الرأس: 4.5% من وزنه جاف
-MIX_MAX_QUANTITY_FACTOR = 1.30    # وما نزيد عن +30% من الكمية العادية
+MIX_MAX_QUANTITY_FACTOR = 1.15    # وما نزيد عن +15% من الكمية العادية (أكثر منها التبن والخشن الضعيف يثقّل الكرش)
 ROUGHAGE_CATEGORIES = {"دريس", "تبن", "سيلاج"}
 
 
@@ -534,7 +534,7 @@ def min_roughage_for(state: str) -> float:
 
 
 def _solve_fractions(feeds: list, cost: list, *, min_roughage: float,
-                     protein_target=None, energy_target=None, cap=None):
+                     protein_target=None, energy_target=None, cap=None, lower=None):
     """برمجة خطية على *حصص* الخلطة (مجموعها 1) مع حد أدنى للعلف الخشن."""
     from scipy.optimize import linprog
 
@@ -551,8 +551,9 @@ def _solve_fractions(feeds: list, cost: list, *, min_roughage: float,
         b_ub.append(-energy_target)
     if cap is None:
         cap = max(MIX_MAX_SINGLE, 1.0 / n)
+    lower = lower or {}
     return linprog(c=cost, A_ub=A_ub, b_ub=b_ub, A_eq=[[1.0] * n], b_eq=[1.0],
-                   bounds=[(0, cap)] * n, method="highs")
+                   bounds=[(lower.get(i, 0), cap) for i in range(n)], method="highs")
 
 
 def _infeasible_help(requirement: dict, usable: list, *, capped: bool) -> tuple[str, list[str]]:
@@ -656,6 +657,54 @@ def needed_factor(requirement: dict, shares: list) -> float:
     if need > max_quantity_factor(requirement) + 1e-9:
         return 1.0
     return math.ceil(need * 100 - 1e-9) / 100
+
+
+def explain_exclusions(*, requirement: dict, selected: list, shares: list, prices: dict,
+                       factor: float = 1.0, mode: str = "auto") -> list[dict]:
+    """بند إضافي 223 — لكل صنف علّم عليه المستخدم وما دخل الجدول: السبب (محسوب فعلاً).
+    `mode`: "economic" | "auto" | "percents". نجرّب نجبر الصنف بنسبة 5% ونشوف وش يصير."""
+    used = {f.id for f, _share in shares}
+    usable = [f for f in selected if _has_nutrition(f)]
+    out = []
+    if mode == "percents":
+        for f in usable:
+            if f.id not in used:
+                out.append({"feed": f, "reason": _("ما حددت له نسبة في خلطتك (صفر).")})
+        return out
+
+    min_rough = min_roughage_for(requirement["state"])
+    p_t = requirement["target_protein_percent"] / factor
+    e_t = requirement["target_energy_kcal_per_kg"] / factor
+    economic = mode == "economic" and all(prices.get(f.id) is not None for f in usable)
+    cost = [prices[f.id] for f in usable] if economic else [0.0] * len(usable)
+    cap = None if mode == "economic" else 1.0
+    base_cost = sum(share * prices[f.id] for f, share in shares) if economic else None
+
+    def solve(i, **override):
+        args = {"min_roughage": min_rough, "protein_target": p_t, "energy_target": e_t}
+        args.update(override)
+        return _solve_fractions(usable, cost, cap=cap, lower={i: 0.05}, **args)
+
+    for i, f in enumerate(usable):
+        if f.id in used:
+            continue
+        res = solve(i)
+        if res.success:
+            if economic and base_cost is not None and res.fun > base_cost + 1e-6:
+                reason = _("أغلى من البدائل: لو دخل بنسبة 5 بالمية ترتفع تكلفة كيلو الخلطة من %(base)s إلى %(new)s.",
+                           base=f"{base_cost:.3f}", new=f"{res.fun:.3f}")
+            else:
+                reason = _("ما احتجناه: الخلطة تحقق الشروط بدونه.")
+        elif solve(i, energy_target=None).success:
+            reason = _("إدخاله ينزّل الطاقة تحت المطلوب (طاقته %(e)s).", e=f"{f.energy_kcal_per_kg:g}")
+        elif solve(i, protein_target=None).success:
+            reason = _("إدخاله يخلّ بالبروتين (بروتينه %(p)s).", p=f"{f.protein_percent:g}%")
+        elif solve(i, min_roughage=0).success:
+            reason = _("إدخاله يخلّ بحد العلف الخشن.")
+        else:
+            reason = _("إدخاله يخلّ بشروط الخلطة مجتمعة.")
+        out.append({"feed": f, "reason": reason})
+    return out
 
 
 def _no_roughage_reason() -> str:
